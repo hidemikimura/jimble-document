@@ -6102,6 +6102,12 @@ public class Post extends Table {
 
 列の一覧は**生成時に確定**します（実行時にリフレクションしません）。
 
+型付きアクセサの `setInsertSqlData(builder, req)`・`setUpdateSqlData(builder, req)` は、要求（`req`）にある列を
+`value` / `set` に入れます。**主キーと作成・更新・削除の日時（`created_at`・`updated_at`・`deleted_at`）は、
+登録でも更新でも要求に入っていても入れません**（更新で外すのは 3.0.3 から）。日時や論理削除は
+`builder.set(Post.updated_at, Dsl.now())` のように明示して入れてください（その値はそのまま残ります）。
+ほかに入れさせない列は、最後の引数 `excludeColumns` に並べます。
+
 > [!WARN]
 > **生成先のディレクトリは毎回まるごと作り直します。**
 > `db/<データソース>/` の下に手で書いたファイルを置くと、**次の `codegen` で消えます。**
@@ -7860,7 +7866,7 @@ export PATH="$PWD/jimble-cli/build/install/jimble/bin:$PATH"
 
 ```bash
 $ jimble version
-jimble 3.0.3-SNAPSHOT
+jimble 3.0.4-SNAPSHOT
 ```
 
 毎回書きたくなければ、`~/.zshrc` に上の `export` を足すか、リンクを張ってください。
@@ -7883,7 +7889,7 @@ ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
 ### 手元でビルドした jimble を使うとき
 
 `jimble new` が作る `build.gradle.kts` は、**CLI をビルドした版**を参照します。
-公開していない版（`3.0.3-SNAPSHOT` など）なら、**先にローカルへ publish**してください。
+公開していない版（`3.0.4-SNAPSHOT` など）なら、**先にローカルへ publish**してください。
 
 ```bash
 ./gradlew publishToMavenLocal
@@ -8013,9 +8019,9 @@ jar の `Implementation-Version` を読んでいます。
 ```kotlin
 plugins {
 	application
-	id("io.jimble.jte") version "3.0.2"
-	id("io.jimble.run") version "3.0.2"
-	id("io.jimble.db")  version "3.0.2"
+	id("io.jimble.jte") version "3.0.3"
+	id("io.jimble.run") version "3.0.3"
+	id("io.jimble.db")  version "3.0.3"
 }
 ```
 
@@ -8060,9 +8066,9 @@ rootProject.name = "memo"
 // build.gradle.kts
 plugins {
 	application
-	id("io.jimble.jte") version "3.0.2"   // src/main/jte を使うなら
-	id("io.jimble.run") version "3.0.2"   // ホットリロードを使うなら
-	id("io.jimble.db")  version "3.0.2"   // DB を使うなら
+	id("io.jimble.jte") version "3.0.3"   // src/main/jte を使うなら
+	id("io.jimble.run") version "3.0.3"   // ホットリロードを使うなら
+	id("io.jimble.db")  version "3.0.3"   // DB を使うなら
 }
 
 repositories {
@@ -8078,7 +8084,7 @@ java {
 }
 
 dependencies {
-	implementation("io.jimble:jimble-web:3.0.2")
+	implementation("io.jimble:jimble-web:3.0.3")
 
 	testImplementation(platform("org.junit:junit-bom:5.11.4"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -8112,7 +8118,7 @@ jimbleRun {
 >
 > ```
 > Dependency resolution is looking for a library compatible with JVM runtime version 21,
-> but 'io.jimble:jimble-web:3.0.2' is only compatible with JVM runtime version 25 or newer
+> but 'io.jimble:jimble-web:3.0.3' is only compatible with JVM runtime version 25 or newer
 > ```
 
 ## どれを依存に足すか

@@ -590,6 +590,12 @@ source only. A data source that says <code>true</code> is applied at startup eve
 </code></pre>
 <p>The column list is <strong>fixed at generation time</strong> (nothing is reflected on at
 runtime).</p>
+<p>The typed accessors' <code>setInsertSqlData(builder, req)</code> and <code>setUpdateSqlData(builder, req)</code>
+put the columns found in the request (<code>req</code>) into <code>value</code> / <code>set</code>. <strong>The primary key and the
+created / updated / deleted timestamps (<code>created_at</code>, <code>updated_at</code>, <code>deleted_at</code>) are skipped
+even when the request carries them, on insert and on update alike</strong> (update skips them since 3.0.3).
+Write timestamps and soft deletes explicitly, e.g. <code>builder.set(Post.updated_at, Dsl.now())</code>;
+that value is kept. List any other column the request must not set in the trailing <code>excludeColumns</code>.</p>
 <div class="callout callout-warn"><p class="callout-title">Careful</p>
 <p><strong>The output directory is rebuilt from scratch every time.</strong>
 Put a hand-written file under <code>db/&lt;data source&gt;/</code> and <strong>the next <code>codegen</code>

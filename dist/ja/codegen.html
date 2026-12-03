@@ -541,6 +541,11 @@ java -cp app.jar io.jimble.db.cli.JimbleDbCli migrateCheck --migration-dir shop
 }
 </code></pre>
 <p>列の一覧は<strong>生成時に確定</strong>します（実行時にリフレクションしません）。</p>
+<p>型付きアクセサの <code>setInsertSqlData(builder, req)</code>・<code>setUpdateSqlData(builder, req)</code> は、要求（<code>req</code>）にある列を
+<code>value</code> / <code>set</code> に入れます。<strong>主キーと作成・更新・削除の日時（<code>created_at</code>・<code>updated_at</code>・<code>deleted_at</code>）は、
+登録でも更新でも要求に入っていても入れません</strong>（更新で外すのは 3.0.3 から）。日時や論理削除は
+<code>builder.set(Post.updated_at, Dsl.now())</code> のように明示して入れてください（その値はそのまま残ります）。
+ほかに入れさせない列は、最後の引数 <code>excludeColumns</code> に並べます。</p>
 <div class="callout callout-warn"><p class="callout-title">注意</p>
 <p><strong>生成先のディレクトリは毎回まるごと作り直します。</strong>
 <code>db/&lt;データソース&gt;/</code> の下に手で書いたファイルを置くと、<strong>次の <code>codegen</code> で消えます。</strong>
