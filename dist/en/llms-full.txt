@@ -8076,7 +8076,7 @@ export PATH="$PWD/jimble-cli/build/install/jimble/bin:$PATH"
 
 ```bash
 $ jimble version
-jimble 3.0.4-SNAPSHOT
+jimble 3.0.5-SNAPSHOT
 ```
 
 If you would rather not type that every time, add the `export` above to your
@@ -8100,7 +8100,7 @@ ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
 ### Using a jimble you built yourself
 
 The `build.gradle.kts` that `jimble new` writes points at **the version the CLI
-was built from**. If that version is not published (`3.0.4-SNAPSHOT`, say),
+was built from**. If that version is not published (`3.0.5-SNAPSHOT`, say),
 **publish it locally first**.
 
 ```bash
@@ -8235,9 +8235,9 @@ There are three. **Add only the ones you need.**
 ```kotlin
 plugins {
 	application
-	id("io.jimble.jte") version "3.0.3"
-	id("io.jimble.run") version "3.0.3"
-	id("io.jimble.db")  version "3.0.3"
+	id("io.jimble.jte") version "3.0.4"
+	id("io.jimble.run") version "3.0.4"
+	id("io.jimble.db")  version "3.0.4"
 }
 ```
 
@@ -8284,9 +8284,9 @@ rootProject.name = "memo"
 // build.gradle.kts
 plugins {
 	application
-	id("io.jimble.jte") version "3.0.3"   // if you use src/main/jte
-	id("io.jimble.run") version "3.0.3"   // if you want hot reload
-	id("io.jimble.db")  version "3.0.3"   // if you use a database
+	id("io.jimble.jte") version "3.0.4"   // if you use src/main/jte
+	id("io.jimble.run") version "3.0.4"   // if you want hot reload
+	id("io.jimble.db")  version "3.0.4"   // if you use a database
 }
 
 repositories {
@@ -8302,7 +8302,7 @@ java {
 }
 
 dependencies {
-	implementation("io.jimble:jimble-web:3.0.3")
+	implementation("io.jimble:jimble-web:3.0.4")
 
 	testImplementation(platform("org.junit:junit-bom:5.11.4"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -8336,7 +8336,7 @@ jimbleRun {
 >
 > ```
 > Dependency resolution is looking for a library compatible with JVM runtime version 21,
-> but 'io.jimble:jimble-web:3.0.3' is only compatible with JVM runtime version 25 or newer
+> but 'io.jimble:jimble-web:3.0.4' is only compatible with JVM runtime version 25 or newer
 > ```
 
 ## Which artifact to depend on
@@ -9807,6 +9807,8 @@ server { host = "127.0.0.1" }
 | Request body | `server.max_request_size` (10MiB) | **413** |
 | Headers as a whole | `server.max_header_size` (16KiB) | the connection is cut |
 | A connection doing nothing | `server.idle_timeout` (60 seconds) | closed |
+
+`server.max_request_size` is also the limit on bodies read into memory, such as JSON, forms and text (the same value is passed to the HTTP server Helidon as `max-buffered-entity-size`; since 3.0.4).
 
 Uploads have a separate limit of their own ([File upload](./upload)).
 

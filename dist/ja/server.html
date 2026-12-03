@@ -350,6 +350,7 @@ nginx は upstream の keepalive で接続を使い回すので、<strong>プロ
 </tr>
 </tbody>
 </table>
+<p><code>server.max_request_size</code> は、JSON・フォーム・文字列のようにメモリに読み込む本文の上限にもなります（HTTP サーバーの Helidon の <code>max-buffered-entity-size</code> に同じ値を渡しています。3.0.4 から）。</p>
 <p>アップロードにはこれとは別の上限があります（<a href="./upload">ファイルアップロード</a>）。</p>
 <div class="callout callout-warn"><p class="callout-title">注意</p>
 <p><strong><code>upload.max_total_size</code> が <code>server.max_request_size</code> を超えていると起動時に落ちます。</strong>

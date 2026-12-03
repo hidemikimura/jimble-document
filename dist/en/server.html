@@ -353,6 +353,7 @@ The port it actually took comes back from <code>server.port()</code>.</p>
 </tr>
 </tbody>
 </table>
+<p><code>server.max_request_size</code> is also the limit on bodies read into memory, such as JSON, forms and text (the same value is passed to the HTTP server Helidon as <code>max-buffered-entity-size</code>; since 3.0.4).</p>
 <p>Uploads have a separate limit of their own (<a href="./upload">File upload</a>).</p>
 <div class="callout callout-warn"><p class="callout-title">Careful</p>
 <p><strong><code>upload.max_total_size</code> larger than <code>server.max_request_size</code> fails at startup</strong>
