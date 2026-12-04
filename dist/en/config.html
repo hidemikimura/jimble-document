@@ -416,6 +416,8 @@ paging {
 	name_page = <span class="h-s">"page"</span>   <span class="h-c"># request parameter NAME for the page number (not a count)</span>
 	name_per  = <span class="h-s">"per"</span>    <span class="h-c"># request parameter NAME for the row count</span>
 	max_per   = <span class="h-n">200</span>      <span class="h-c"># cap per page. applies to per=all too (0 for no cap)</span>
+	cursor_secret = ${?PAGING_CURSOR_SECRET}   <span class="h-c"># key that signs keyset (selectKeyset) cursors. required if you use it</span>
+	cursor_previous_secrets = []               <span class="h-c"># old keys still accepted while rotating</span>
 }
 
 auth {

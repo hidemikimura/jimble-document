@@ -609,7 +609,8 @@ Call <code>paging.set(response.list.size(), response.rowCount)</code> yourself.<
 </table>
 <div class="callout callout-note"><p class="callout-title">Note</p>
 <p><strong>There are no &quot;has next&quot; / &quot;has previous&quot; methods.</strong>
-Decide with <code>page() &gt; 1</code> and <code>page() &lt; maxPage()</code>.</p>
+Decide with <code>page() &gt; 1</code> and <code>page() &lt; maxPage()</code>.
+If later pages of a large list are slow, use keyset pagination (<code>db.selectKeyset</code>), which returns &quot;has next&quot; without counting. See <a href="./sql">SQL DSL</a>.</p>
 </div>
 <h3 id="it-rides-on-the-response">It rides on the response<a class="anchor" href="#it-rides-on-the-response">#</a></h3>
 <p><strong>The moment you call</strong> <code>context.request().paging()</code>, it is on the response. You do not repack it yourself.</p>

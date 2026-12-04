@@ -408,6 +408,8 @@ paging {
 	name_page = <span class="h-s">"page"</span>   <span class="h-c"># ページ番号のリクエストパラメータ名（件数ではない）</span>
 	name_per  = <span class="h-s">"per"</span>    <span class="h-c"># 取得件数のリクエストパラメータ名</span>
 	max_per   = <span class="h-n">200</span>      <span class="h-c"># 1ページの上限。per=all にも効く（0 で上限なし）</span>
+	cursor_secret = ${?PAGING_CURSOR_SECRET}   <span class="h-c"># キーセット（selectKeyset）のカーソルに署名する鍵。使うなら必須</span>
+	cursor_previous_secrets = []               <span class="h-c"># 鍵を入れ替える間だけ読む古い鍵</span>
 }
 
 auth {

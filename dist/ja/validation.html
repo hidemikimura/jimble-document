@@ -609,7 +609,8 @@ SELECT 句や ORDER BY、LIMIT には影響されません。</p>
 </table>
 <div class="callout callout-note"><p class="callout-title">補足</p>
 <p><strong>「次がある / 前がある」のメソッドはありません。</strong>
-<code>page() &gt; 1</code> と <code>page() &lt; maxPage()</code> で判定してください。</p>
+<code>page() &gt; 1</code> と <code>page() &lt; maxPage()</code> で判定してください。
+大きい一覧で後ろのページが遅いときは、総件数を数えずに「次があるか」を返すキーセット方式（<code>db.selectKeyset</code>）を使います。<a href="./sql">SQL DSL</a> を見てください。</p>
 </div>
 <h3 id="レスポンスに載る">レスポンスに載る<a class="anchor" href="#レスポンスに載る">#</a></h3>
 <p><code>context.request().paging()</code> を<strong>呼んだ時点で</strong>レスポンスに載ります。自分で詰め直す必要はありません。</p>

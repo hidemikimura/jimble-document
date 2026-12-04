@@ -585,6 +585,85 @@ List&lt;Data&gt; posts = db.selectList(POSTS_PAGE.bind(<span class="h-s">"site"<
 <li>件数は template では数えません（<code>selectListWithRowCount</code> は template を受けません）。件数の template を別に作ります</li>
 <li><code>offset</code> だけに印を置いて <code>limit</code> が無いと、<code>SQL.template(...)</code> で <code>SqlBuildException</code> です（今のビルダーでも、<code>LIMIT</code> が無いと <code>OFFSET</code> は SQL に出ません）</li>
 </ul>
+<h2 id="キーセットでページングするselectkeyset310">キーセットでページングする（<code>selectKeyset</code>。3.1.0）<a class="anchor" href="#キーセットでページングするselectkeyset310">#</a></h2>
+<p><code>limit</code> / <code>offset</code> のページングは、<strong>後ろのページほど遅くなります。</strong><code>OFFSET 100000</code> は読み飛ばす 10 万行を毎回読むからです。
+大きい一覧や「もっと見る」・無限スクロールには、<strong>前のページの最後の行のキーより後ろ</strong>を WHERE で引くキーセット方式を使います。
+並びと同じインデックスがあれば、何ページ目でも同じ速さです。</p>
+<pre class="code"><code class="lang-java"><span class="h-c">// 並びは定数にしておく（カーソルはこの並びに結びつく）</span>
+<span class="h-k">static</span> <span class="h-k">final</span> Keyset NEWEST = Keyset.of(Post.created_at.desc(), Post.id.desc());
+
+KeysetPage page = db.selectKeyset(
+	SQL.select().from(Post.instance()).where(Post.site_id.eq(siteId)),   <span class="h-c">// ORDER BY / LIMIT は書かない</span>
+	NEWEST,
+	context.request().bodyQuery().getString(<span class="h-s">"cursor"</span>),                    <span class="h-c">// 1 ページ目は null</span>
+	<span class="h-n">20</span>);
+
+context.response().put(<span class="h-s">"page"</span>, page);
+</code></pre>
+<p>レスポンスはこうなります。画面は <code>nextCursor</code> / <code>previousCursor</code> を次のリクエストの <code>?cursor=</code> に付けるだけです。</p>
+<pre class="code"><code class="lang-json">{
+  <span class="h-s">"page"</span>: { <span class="h-s">"list"</span>: [ ... ], <span class="h-s">"hasNext"</span>: <span class="h-k">true</span>, <span class="h-s">"hasPrevious"</span>: <span class="h-k">true</span>,
+            <span class="h-s">"nextCursor"</span>: <span class="h-s">"1.n.t…~…"</span>, <span class="h-s">"previousCursor"</span>: <span class="h-s">"1.p.t…~…"</span>, <span class="h-s">"invalidCursor"</span>: <span class="h-k">false</span> }
+}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>list()</code></td>
+<td>このページの行（前へ戻ったときも画面の順）</td>
+</tr>
+<tr>
+<td><code>hasNext()</code> / <code>nextCursor()</code></td>
+<td>次のページがあるか / 「次へ」のカーソル（無ければ <code>null</code>）</td>
+</tr>
+<tr>
+<td><code>hasPrevious()</code> / <code>previousCursor()</code></td>
+<td>前のページがあるか / 「前へ」のカーソル（無ければ <code>null</code>）</td>
+</tr>
+<tr>
+<td><code>invalidCursor()</code></td>
+<td>渡したカーソルが読めなかったか（そのときは 1 ページ目を返しています）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>次があるかは 1 件多く引いて確かめます</strong>（<code>LIMIT 21</code>）。件数を数える SQL は投げません。
+その代わり、**総件数・最終ページ番号・ページ番号で飛ぶことはできません。**それが要る画面は <code>paging</code> を使います。</p>
+<h3 id="鍵を設定する">鍵を設定する<a class="anchor" href="#鍵を設定する">#</a></h3>
+<p>カーソルはキーの値に署名した文字列です。<strong>鍵が無いと <code>IllegalStateException</code> です。</strong></p>
+<pre class="code"><code class="lang-hocon">paging {
+  cursor_secret = ${?PAGING_CURSOR_SECRET}          <span class="h-c"># 32 文字以上の推測できない値</span>
+  <span class="h-c"># cursor_previous_secrets = [${?PAGING_CURSOR_OLD}]   # 鍵を入れ替える間だけ、古い鍵も読む</span>
+}
+</code></pre>
+<ul>
+<li>**中身は隠れません。**カーソルからキーの値（日時や id）は読めます。隠したい値はキーにしないでください</li>
+<li>書き換えられたカーソル、別の並びのカーソル、外した古い鍵で作ったカーソルは、<strong>例外にせず 1 ページ目を返し</strong>、<code>invalidCursor()</code> が <code>true</code> になります（<code>?page=abc</code> を 1 ページ目にするのと同じ扱い）</li>
+<li>件数は <code>paging.max_per</code>（既定 200）までに丸めます。0 以下なら 10 件です</li>
+</ul>
+<h3 id="キーの決まり">キーの決まり<a class="anchor" href="#キーの決まり">#</a></h3>
+<div class="callout callout-trap"><p class="callout-title">落とし穴</p>
+<p><strong>キーには主キーを必ず入れます。</strong><code>Keyset.of(Post.created_at.desc())</code> だけだと、同じ日時の行がページの境目でこぼれるか、二重に出ます。
+最後に主キーを足してください（<code>created_at DESC, id DESC</code>）。主キーが無いと <code>selectKeyset</code> が <code>SqlBuildException</code> で断ります。</p>
+</div>
+<ul>
+<li><strong>NULL になれる列はキーにできません</strong>（<code>Keyset.of</code> で <code>SqlBuildException</code>）。NULL の行は大小を比べられず、黙って抜け落ちます。浮動小数（FLOAT / DOUBLE）の列も同じく断ります</li>
+<li>**子の表との 1 対多の結合（記事にコメントを付けるなど）はしないでください。**同じ主キーが何行にも出るので、ページの境目で子の行がこぼれます。多対 1 の結合（記事に書き手を付けるなど）は問題ありません</li>
+<li>長い文字列の列はキーにしないでください。カーソルが 2048 文字を超えると <code>IllegalStateException</code> です</li>
+<li>**ビルダーに <code>orderBy</code> / <code>limit</code> / <code>offset</code> / <code>paging</code> を書くと <code>SqlBuildException</code> です。**並びは <code>Keyset.of</code>、件数は <code>per</code> で決めます</li>
+<li>昇順と降順は混ぜられます（<code>Keyset.of(Post.pinned.desc(), Post.id.asc())</code>）</li>
+<li>速さには、<strong>WHERE の列とキーを並べたインデックス</strong>が要ります（上の例なら <code>(site_id, created_at, id)</code>）</li>
+<li>結果の <code>SELECT</code> にキーの列を含めてください（無いと <code>IllegalStateException</code>）</li>
+</ul>
+<div class="callout callout-note"><p class="callout-title">補足</p>
+<p>前へ戻ったとき、その前の行が消されていて 1 ページに満たなければ、1 ページ目を引き直して返します。
+次へ進んだ先の行がすべて消されていたときは、空のページに <code>hasPrevious() = true</code> を付けて返します（「最初へ」を出してください）。</p>
+</div>
 <h2 id="製品の違いで気をつけること">製品の違いで気をつけること<a class="anchor" href="#製品の違いで気をつけること">#</a></h2>
 <p><strong>名前が同じでも意味が違う</strong>ものは DSL が揃えます。</p>
 <table>
@@ -738,6 +817,9 @@ SQL は成功し、例外も警告も出ないので、<strong>プールが枯�
 			<li class="level-2"><a href="#in-に空の一覧は渡せません">in に空の一覧は渡せません</a></li>
 			<li class="level-2"><a href="#形の決まった-select-を使い回すsqltemplate">形の決まった SELECT を使い回す（SQL.template）</a></li>
 			<li class="level-3"><a href="#ページングする一覧limit--offset-に印を置く">ページングする一覧（limit / offset に印を置く）</a></li>
+			<li class="level-2"><a href="#キーセットでページングするselectkeyset310">キーセットでページングする（selectKeyset。3.1.0）</a></li>
+			<li class="level-3"><a href="#鍵を設定する">鍵を設定する</a></li>
+			<li class="level-3"><a href="#キーの決まり">キーの決まり</a></li>
 			<li class="level-2"><a href="#製品の違いで気をつけること">製品の違いで気をつけること</a></li>
 			<li class="level-2"><a href="#db-製品が違うとき">DB 製品が違うとき</a></li>
 			<li class="level-2"><a href="#まとめて流す">まとめて流す</a></li>

@@ -589,6 +589,85 @@ List&lt;Data&gt; posts = db.selectList(POSTS_PAGE.bind(<span class="h-s">"site"<
 <li>A template does not count rows (<code>selectListWithRowCount</code> does not take a template). Build a separate count template</li>
 <li>A marker in <code>offset</code> with no <code>limit</code> is a <code>SqlBuildException</code> from <code>SQL.template(...)</code> (with a builder too, <code>OFFSET</code> is only written when there is a <code>LIMIT</code>)</li>
 </ul>
+<h2 id="keyset-pagination-selectkeyset-310">Keyset pagination (<code>selectKeyset</code>, 3.1.0)<a class="anchor" href="#keyset-pagination-selectkeyset-310">#</a></h2>
+<p>Paging with <code>limit</code> / <code>offset</code> <strong>gets slower the further you go.</strong> <code>OFFSET 100000</code> reads the 100,000 skipped rows every time.
+For large lists, &quot;load more&quot; buttons and infinite scroll, use keyset pagination: it fetches the rows <strong>after the last row's key of the previous page</strong> with a WHERE.
+With an index in the same order, every page is equally fast.</p>
+<pre class="code"><code class="lang-java"><span class="h-c">// Keep the ordering in a constant (cursors are bound to it)</span>
+<span class="h-k">static</span> <span class="h-k">final</span> Keyset NEWEST = Keyset.of(Post.created_at.desc(), Post.id.desc());
+
+KeysetPage page = db.selectKeyset(
+	SQL.select().from(Post.instance()).where(Post.site_id.eq(siteId)),   <span class="h-c">// no ORDER BY / LIMIT</span>
+	NEWEST,
+	context.request().bodyQuery().getString(<span class="h-s">"cursor"</span>),                    <span class="h-c">// null for the first page</span>
+	<span class="h-n">20</span>);
+
+context.response().put(<span class="h-s">"page"</span>, page);
+</code></pre>
+<p>The response looks like this. The screen just puts <code>nextCursor</code> / <code>previousCursor</code> into the next request's <code>?cursor=</code>.</p>
+<pre class="code"><code class="lang-json">{
+  <span class="h-s">"page"</span>: { <span class="h-s">"list"</span>: [ ... ], <span class="h-s">"hasNext"</span>: <span class="h-k">true</span>, <span class="h-s">"hasPrevious"</span>: <span class="h-k">true</span>,
+            <span class="h-s">"nextCursor"</span>: <span class="h-s">"1.n.t…~…"</span>, <span class="h-s">"previousCursor"</span>: <span class="h-s">"1.p.t…~…"</span>, <span class="h-s">"invalidCursor"</span>: <span class="h-k">false</span> }
+}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>list()</code></td>
+<td>Rows of this page (in screen order, also after going back)</td>
+</tr>
+<tr>
+<td><code>hasNext()</code> / <code>nextCursor()</code></td>
+<td>Whether there is a next page / the cursor for &quot;next&quot; (<code>null</code> if none)</td>
+</tr>
+<tr>
+<td><code>hasPrevious()</code> / <code>previousCursor()</code></td>
+<td>Whether there is a previous page / the cursor for &quot;previous&quot; (<code>null</code> if none)</td>
+</tr>
+<tr>
+<td><code>invalidCursor()</code></td>
+<td>Whether the given cursor could not be read (the first page was returned instead)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Whether there is a next page is found by fetching one extra row</strong> (<code>LIMIT 21</code>). No count query is sent.
+In exchange, <strong>there is no total count, no last page number, and no jumping to a page number.</strong> Use <code>paging</code> for screens that need them.</p>
+<h3 id="setting-the-key">Setting the key<a class="anchor" href="#setting-the-key">#</a></h3>
+<p>A cursor is the key values with a signature. <strong>Without a key you get an <code>IllegalStateException</code>.</strong></p>
+<pre class="code"><code class="lang-hocon">paging {
+  cursor_secret = ${?PAGING_CURSOR_SECRET}          <span class="h-c"># an unguessable value, 32+ characters</span>
+  <span class="h-c"># cursor_previous_secrets = [${?PAGING_CURSOR_OLD}]   # also accept the old key while rotating</span>
+}
+</code></pre>
+<ul>
+<li><strong>The content is not hidden.</strong> The key values (dates, ids) can be read from a cursor. Do not use values you need to hide as keys</li>
+<li>A tampered cursor, a cursor for another ordering, or one made with a removed old key <strong>does not throw: the first page is returned</strong> and <code>invalidCursor()</code> is <code>true</code> (the same as treating <code>?page=abc</code> as page 1)</li>
+<li><code>per</code> is capped at <code>paging.max_per</code> (default 200). 0 or less means 10</li>
+</ul>
+<h3 id="rules-for-keys">Rules for keys<a class="anchor" href="#rules-for-keys">#</a></h3>
+<div class="callout callout-trap"><p class="callout-title">Trap</p>
+<p><strong>Always include the primary key.</strong> With only <code>Keyset.of(Post.created_at.desc())</code>, rows with the same timestamp are skipped or shown twice at page boundaries.
+Add the primary key last (<code>created_at DESC, id DESC</code>). Without it, <code>selectKeyset</code> refuses with a <code>SqlBuildException</code>.</p>
+</div>
+<ul>
+<li><strong>Nullable columns cannot be keys</strong> (<code>SqlBuildException</code> from <code>Keyset.of</code>). NULL cannot be compared, so those rows would silently disappear. Floating-point (FLOAT / DOUBLE) columns are refused too</li>
+<li><strong>Do not join a child table one-to-many</strong> (posts with their comments, for example). The same primary key appears on many rows, so child rows are lost at page boundaries. Many-to-one joins (posts with their author) are fine</li>
+<li>Do not use long string columns as keys. A cursor over 2048 characters is an <code>IllegalStateException</code></li>
+<li><strong><code>orderBy</code> / <code>limit</code> / <code>offset</code> / <code>paging</code> on the builder is a <code>SqlBuildException</code>.</strong> The ordering comes from <code>Keyset.of</code> and the size from <code>per</code></li>
+<li>Ascending and descending can be mixed (<code>Keyset.of(Post.pinned.desc(), Post.id.asc())</code>)</li>
+<li>For speed you need <strong>an index on the WHERE columns followed by the keys</strong> (<code>(site_id, created_at, id)</code> above)</li>
+<li>Include the key columns in the <code>SELECT</code> (otherwise <code>IllegalStateException</code>)</li>
+</ul>
+<div class="callout callout-note"><p class="callout-title">Note</p>
+<p>When going back and the earlier rows were deleted so the page is not full, the first page is fetched again and returned.
+When going forward and every row after the cursor was deleted, an empty page with <code>hasPrevious() = true</code> is returned (show a &quot;back to start&quot; link).</p>
+</div>
 <h2 id="product-differences-to-watch">Product differences to watch<a class="anchor" href="#product-differences-to-watch">#</a></h2>
 <p><strong>Where the name is the same but the meaning is not</strong>, the DSL lines them up.</p>
 <table>
@@ -745,6 +824,9 @@ An unclosed one is picked up at the end of the execution (F-D-16), but that
 			<li class="level-2"><a href="#in-will-not-take-an-empty-list">in will not take an empty list</a></li>
 			<li class="level-2"><a href="#reusing-a-fixed-shape-select-sqltemplate">Reusing a fixed-shape SELECT (SQL.template)</a></li>
 			<li class="level-3"><a href="#paged-lists-markers-in-limit--offset">Paged lists (markers in limit / offset)</a></li>
+			<li class="level-2"><a href="#keyset-pagination-selectkeyset-310">Keyset pagination (selectKeyset, 3.1.0)</a></li>
+			<li class="level-3"><a href="#setting-the-key">Setting the key</a></li>
+			<li class="level-3"><a href="#rules-for-keys">Rules for keys</a></li>
 			<li class="level-2"><a href="#product-differences-to-watch">Product differences to watch</a></li>
 			<li class="level-2"><a href="#when-the-db-product-differs">When the DB product differs</a></li>
 			<li class="level-2"><a href="#running-a-batch">Running a batch</a></li>
