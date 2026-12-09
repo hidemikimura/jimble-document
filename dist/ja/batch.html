@@ -263,7 +263,59 @@
 <span class="h-c">// DB の一覧を、いま登録されているものに合わせる</span>
 BatchRegistry.sync(DBUtil.getMainDB());
 </code></pre>
-<p><code>sync</code> は、<strong>コードから消えたバッチの行を <code>status = nothing</code> にします</strong>（行は残すので履歴からたどれます）。</p>
+<p><code>sync</code> は、<strong>コードから消えたバッチの行を <code>status = nothing</code> にします</strong>（行は残すので履歴からたどれます）。
+<code>nothing</code> の行は、バッチ管理の画面に出ず、スケジューラも動かしません。</p>
+<p><strong>登録されているバッチの行が <code>nothing</code> なら、<code>sync</code> は元の状態（<code>enable</code> か <code>disable</code>）に戻します</strong>（3.1.1）。
+<code>enable</code> と <code>disable</code> の行の <code>status</code> は、<code>sync</code> で変わりません（画面で無効にしたバッチを、<code>sync</code> が勝手に有効にすることはありません）。</p>
+<h3 id="古い版が起動すると-nothing-になり新しい版の起動で戻る">古い版が起動すると <code>nothing</code> になり、新しい版の起動で戻る<a class="anchor" href="#古い版が起動すると-nothing-になり新しい版の起動で戻る">#</a></h3>
+<p>同じ DB で、新しい版（バッチ X を登録）と古い版（X を登録していない）の両方が起動することがあります。</p>
+<ul>
+<li>新旧の版が同時に動くリリース</li>
+<li>版を戻したとき</li>
+<li>古いブランチを検証の環境に出したとき</li>
+</ul>
+<p>古い版の <code>sync</code> は X を <code>nothing</code> にします。新しい版をもう一度起動すると、<code>sync</code> が X を戻します。</p>
+<table>
+<thead>
+<tr>
+<th>順番</th>
+<th>X の <code>status</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>新しい版が起動</td>
+<td><code>enable</code></td>
+</tr>
+<tr>
+<td>画面で X を無効にする</td>
+<td><code>disable</code></td>
+</tr>
+<tr>
+<td>古い版が起動</td>
+<td><code>nothing</code>（前の状態 <code>disable</code> を <code>status_before_nothing</code> 列に残す）</td>
+</tr>
+<tr>
+<td>新しい版が起動</td>
+<td><code>disable</code>（前の状態に戻る）</td>
+</tr>
+</tbody>
+</table>
+<p>3.1.0 までは戻らず、X は黙って止まったまま画面からも消えていました（<code>sync</code> の upsert が <code>status</code> を書かないため）。</p>
+<h4 id="戻す先をnothing-にする前の状態にした理由">戻す先を「<code>nothing</code> にする前の状態」にした理由<a class="anchor" href="#戻す先をnothing-にする前の状態にした理由">#</a></h4>
+<p>ほかに、いつも <code>enable</code> に戻す・いつも <code>disable</code> に戻して WARN を出す、を考えました。</p>
+<ul>
+<li><strong>いつも <code>enable</code></strong>：画面で無効にしていたバッチが、古い版と新しい版の起動を挟むだけで有効に戻ってしまいます。人が止めたものを止まったままにできません</li>
+<li><strong>いつも <code>disable</code></strong>：新しく入れたバッチが、気づかれないまま止まります。直したい問題が形を変えて残ります</li>
+<li><strong>前の状態に戻す（採った案）</strong>：<code>batch_master</code> に列（<code>status_before_nothing</code>）が1つ要りますが、<code>BatchTables.install</code> が既存の表にも起動時に足します。無効にしていたバッチは無効のまま、有効だったバッチは有効のまま戻ります</li>
+</ul>
+<p><code>status_before_nothing</code> は、<code>nothing</code> にするとき（<code>sync</code>）・登録されている行を <code>sync</code> するたび・画面で有効と無効を切り替えたときに書きます。
+<strong>この列を書かない 3.1.0 までの jimble が同じ DB で <code>nothing</code> にしても</strong>、新しい版が前に書いた状態に戻ります。</p>
+<div class="callout callout-note"><p class="callout-title">補足</p>
+<p><strong>前の状態が分からない行は <code>enable</code> に戻し、WARN を出します。</strong>
+3.1.1 に上げる前から <code>nothing</code> になっていた行です（列がまだ無かったので、前の状態を残せていません）。
+無効にしていたバッチなら、ログを見て画面で無効にし直してください。</p>
+</div>
 <blockquote>
 <p>[!WARNING]
 <strong><code>sync</code> は登録を済ませてから呼んでください。</strong>
@@ -518,6 +570,7 @@ java -cp app.jar ... class=com.example.ArchiveBatch data_source=shop_b
 		<ul>
 			<li class="level-2"><a href="#書く">書く</a></li>
 			<li class="level-2"><a href="#登録する">登録する</a></li>
+			<li class="level-3"><a href="#古い版が起動すると-nothing-になり新しい版の起動で戻る">古い版が起動すると nothing になり、新しい版の起動で戻る</a></li>
 			<li class="level-2"><a href="#中断できるようにする">中断できるようにする</a></li>
 			<li class="level-2"><a href="#一定件数ずつ読んでまとめて書く">一定件数ずつ読んでまとめて書く</a></li>
 			<li class="level-3"><a href="#途中で落ちたとき">途中で落ちたとき</a></li>

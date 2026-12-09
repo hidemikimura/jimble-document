@@ -264,7 +264,73 @@
 BatchRegistry.sync(DBUtil.getMainDB());
 </code></pre>
 <p><code>sync</code> sets <code>status = nothing</code> on the rows for <strong>batches that are gone from the
-code</strong> (the row stays, so the history is still reachable).</p>
+code</strong> (the row stays, so the history is still reachable). A <code>nothing</code> row is not
+shown in the batch manager and the scheduler does not run it.</p>
+<p><strong>If a registered batch's row is <code>nothing</code>, <code>sync</code> puts it back to its earlier
+state (<code>enable</code> or <code>disable</code>)</strong> (since 3.1.1). <code>sync</code> does not change the
+<code>status</code> of <code>enable</code> and <code>disable</code> rows (a batch you disabled in the manager is
+never re-enabled by <code>sync</code>).</p>
+<h3 id="an-older-version-marks-it-nothing-the-newer-version-brings-it-back">An older version marks it <code>nothing</code>; the newer version brings it back<a class="anchor" href="#an-older-version-marks-it-nothing-the-newer-version-brings-it-back">#</a></h3>
+<p>The newer version (which registers batch X) and an older version (which does
+not) sometimes both start against the same DB:</p>
+<ul>
+<li>a release where old and new versions run side by side</li>
+<li>a rollback</li>
+<li>deploying an old branch to a test environment</li>
+</ul>
+<p>The older version's <code>sync</code> sets X to <code>nothing</code>. When the newer version starts
+again, its <code>sync</code> brings X back.</p>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>X's <code>status</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Newer version starts</td>
+<td><code>enable</code></td>
+</tr>
+<tr>
+<td>X is disabled in the manager</td>
+<td><code>disable</code></td>
+</tr>
+<tr>
+<td>Older version starts</td>
+<td><code>nothing</code> (the earlier state <code>disable</code> is kept in <code>status_before_nothing</code>)</td>
+</tr>
+<tr>
+<td>Newer version starts</td>
+<td><code>disable</code> (back to the earlier state)</td>
+</tr>
+</tbody>
+</table>
+<p>Up to 3.1.0 it was not brought back: X stayed stopped and vanished from the
+manager without a word (the upsert in <code>sync</code> does not write <code>status</code>).</p>
+<h4 id="why-the-state-before-nothing">Why &quot;the state before <code>nothing</code>&quot;<a class="anchor" href="#why-the-state-before-nothing">#</a></h4>
+<p>We also considered always going back to <code>enable</code>, and always going back to
+<code>disable</code> with a WARN.</p>
+<ul>
+<li><strong>Always <code>enable</code></strong>: a batch you disabled in the manager comes back on just
+because an older and a newer version started in turn</li>
+<li><strong>Always <code>disable</code></strong>: a newly added batch stops without anyone noticing — the
+same problem in another form</li>
+<li><strong>The earlier state (chosen)</strong>: needs one more column in <code>batch_master</code>
+(<code>status_before_nothing</code>), which <code>BatchTables.install</code> adds to existing tables
+at startup. Disabled batches come back disabled, enabled ones enabled</li>
+</ul>
+<p><code>status_before_nothing</code> is written when a row is set to <code>nothing</code> (by <code>sync</code>),
+on every <code>sync</code> for registered rows, and when the manager switches a batch on
+or off. <strong>Even when jimble 3.1.0 or older (which does not write this column)
+sets a row to <code>nothing</code> on the same DB</strong>, the row goes back to the state the
+newer version last recorded.</p>
+<div class="callout callout-note"><p class="callout-title">Note</p>
+<p><strong>A row whose earlier state is unknown goes back to <code>enable</code>, with a WARN.</strong>
+These are rows that were already <code>nothing</code> before you upgraded to 3.1.1 (the
+column did not exist yet). If you had disabled that batch, check the log and
+disable it again in the manager.</p>
+</div>
 <blockquote>
 <p>[!WARNING]
 <strong>Register everything before you call <code>sync</code>.</strong>
@@ -527,6 +593,7 @@ Exit with 0 only on <code>completed</code>. <code>isExecuted()</code> means &quo
 		<ul>
 			<li class="level-2"><a href="#writing-one">Writing one</a></li>
 			<li class="level-2"><a href="#registering-it">Registering it</a></li>
+			<li class="level-3"><a href="#an-older-version-marks-it-nothing-the-newer-version-brings-it-back">An older version marks it nothing; the newer version brings it back</a></li>
 			<li class="level-2"><a href="#making-it-cancellable">Making it cancellable</a></li>
 			<li class="level-2"><a href="#reading-a-batch-of-rows-at-a-time">Reading a batch of rows at a time</a></li>
 			<li class="level-3"><a href="#when-it-fails-partway">When it fails partway</a></li>
