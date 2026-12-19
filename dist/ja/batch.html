@@ -552,6 +552,14 @@ java -cp app.jar ... class=com.example.ArchiveBatch data_source=shop_b
 }
 </code></pre>
 <p><strong>ユーザー名かパスワードが空だと、画面は組み込まれません</strong>（エラーのログが出るだけです）。認証の無いまま公開されることはありません。</p>
+<p>履歴とバッチの一覧はカーソル型のページングです（3.1.2 から）。履歴は新しい順、バッチはクラス名の順に並び、
+「前へ」「次へ」で辿ります。履歴がどれだけ溜まっても後ろのページが遅くならず、開いている間にバッチが動いても同じ行が二度出ません。
+代わりにページ番号と総件数は出ません。</p>
+<p>API をスクリプトから叩くときは、応答の <code>next</code>（無ければ <code>null</code>）を次の要求の <code>after</code> に、<code>previous</code> を <code>before</code> に渡します。</p>
+<pre class="code"><code class="lang-json">POST /jimble/batch/manager/api/history   {<span class="h-s">"per"</span>: <span class="h-n">50</span>, <span class="h-s">"after"</span>: <span class="h-n">1234</span>}
+→ {<span class="h-s">"rows"</span>: [...], <span class="h-s">"next"</span>: <span class="h-n">1184</span>, <span class="h-s">"previous"</span>: <span class="h-n">1233</span>}
+</code></pre>
+<p><code>per</code> は 1〜100（省くと 20）で、外れると 400 です。<code>after</code> と <code>before</code> は片方だけ渡します。</p>
 
 		</article>
 

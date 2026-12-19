@@ -575,6 +575,15 @@ Exit with 0 only on <code>completed</code>. <code>isExecuted()</code> means &quo
 }
 </code></pre>
 <p><strong>If the user name or password is empty, the screen is not mounted at all</strong> (only an error is logged). It is never published without authentication.</p>
+<p>The history and batch lists use cursor paging (since 3.1.2). History is newest first and batches are in class-name order;
+you move with &quot;previous&quot; and &quot;next&quot;. Later pages stay fast however much history piles up, and a batch that runs while
+the screen is open does not make the same row show up twice. In exchange, there are no page numbers and no total count.</p>
+<p>When you call the API from a script, pass <code>next</code> from the response (or <code>null</code> when there is none) as <code>after</code> in the
+next request, and <code>previous</code> as <code>before</code>.</p>
+<pre class="code"><code class="lang-json">POST /jimble/batch/manager/api/history   {<span class="h-s">"per"</span>: <span class="h-n">50</span>, <span class="h-s">"after"</span>: <span class="h-n">1234</span>}
+→ {<span class="h-s">"rows"</span>: [...], <span class="h-s">"next"</span>: <span class="h-n">1184</span>, <span class="h-s">"previous"</span>: <span class="h-n">1233</span>}
+</code></pre>
+<p><code>per</code> is 1 to 100 (20 when omitted); anything else is a 400. Pass only one of <code>after</code> and <code>before</code>.</p>
 
 		</article>
 

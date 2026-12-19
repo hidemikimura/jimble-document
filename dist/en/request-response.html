@@ -270,6 +270,45 @@ versions (<code>getIntObject</code> and friends) or <code>isNull(key)</code>. Se
 <p><strong>A value that is there but cannot be read</strong> (<code>&quot;abc&quot;</code> read with <code>getInt</code>, for example) is a <code>DataConversionException</code>
 instead of quietly becoming <code>0</code>. <strong>Run user input through <a href="./validation">validation</a> first.</strong> Read it unchecked and the
 exception becomes a 500. The form that takes a default (<code>getInt(&quot;page&quot;, 1)</code>) returns the default only when the key is missing or blank.</p>
+<h3 id="the-types-of-query-and-form-values">The types of query and form values<a class="anchor" href="#the-types-of-query-and-form-values">#</a></h3>
+<p><strong>Values in <code>bodyQuery()</code> and <code>bodyForm()</code> are lists, even when there is only one</strong> (<code>?status=published</code> is <code>[&quot;published&quot;]</code>, <code>?e=</code> is <code>[&quot;&quot;]</code>).
+Keys are kept as sent (<code>a[]</code>, <code>b[0]</code>); only <code>bodyAll()</code> builds the nesting.
+<code>bodyAll()</code> takes a single value out as a string, keeps two or more values with the same name as a list <code>[&quot;a&quot;, &quot;b&quot;]</code>, and builds lists for <code>a[]=</code> and indexed keys.</p>
+<table>
+<thead>
+<tr>
+<th>Sent</th>
+<th><code>bodyQuery()</code> / <code>bodyForm()</code></th>
+<th><code>bodyAll()</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>?s=a</code></td>
+<td><code>[&quot;a&quot;]</code></td>
+<td><code>&quot;a&quot;</code></td>
+</tr>
+<tr>
+<td><code>?s=a&amp;s=b</code></td>
+<td><code>[&quot;a&quot;, &quot;b&quot;]</code></td>
+<td><code>[&quot;a&quot;, &quot;b&quot;]</code></td>
+</tr>
+<tr>
+<td><code>?e=</code></td>
+<td><code>[&quot;&quot;]</code></td>
+<td><code>&quot;&quot;</code></td>
+</tr>
+<tr>
+<td><code>?t[]=1</code></td>
+<td>key <code>t[]</code> holding <code>[&quot;1&quot;]</code></td>
+<td><code>t</code> holding <code>[&quot;1&quot;]</code></td>
+</tr>
+</tbody>
+</table>
+<p>The getters read a list holding one value as that value (<code>getInt</code> and friends since 3.2.0; up to 3.1.1, <code>bodyQuery().getInt(&quot;page&quot;)</code> was a 500).
+<strong>When the same name comes two or more times, <code>getString</code> quietly returns the first value, and <code>getInt</code> and friends throw <code>DataConversionException</code>.</strong>
+For a field that takes one value, add <code>single()</code> to its rule (<a href="./validation">validation</a>).
+<strong>Do not take a value with <code>get(...)</code> and check <code>instanceof String</code></strong> — in <code>bodyQuery()</code> even an ordinary value is a list.</p>
 <p><strong><code>Request</code> is not a <code>Data</code>.</strong> You cannot read it like <code>context.request().getString(&quot;title&quot;)</code> (that is a compile error).
 Go through one of the methods in the table above (usually <code>bodyAll()</code>).</p>
 <pre class="code"><code class="lang-java">Data input = context.request().bodyAll();
@@ -421,6 +460,7 @@ Inside an <code>after</code> filter or an <code>error</code> handler, check that
 		<p class="section">On this page</p>
 		<ul>
 			<li class="level-2"><a href="#reading-input">Reading input</a></li>
+			<li class="level-3"><a href="#the-types-of-query-and-form-values">The types of query and form values</a></li>
 			<li class="level-2"><a href="#headers-and-cookies-when-the-same-name-arrives-twice">Headers and cookies (when the same name arrives twice)</a></li>
 			<li class="level-2"><a href="#nested-parameters">Nested parameters</a></li>
 			<li class="level-2"><a href="#validating">Validating</a></li>

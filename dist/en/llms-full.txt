@@ -693,6 +693,24 @@ versions (`getIntObject` and friends) or `isNull(key)`. See [Utilities](./util).
 instead of quietly becoming `0`. **Run user input through [validation](./validation) first.** Read it unchecked and the
 exception becomes a 500. The form that takes a default (`getInt("page", 1)`) returns the default only when the key is missing or blank.
 
+### The types of query and form values
+
+**Values in `bodyQuery()` and `bodyForm()` are lists, even when there is only one** (`?status=published` is `["published"]`, `?e=` is `[""]`).
+Keys are kept as sent (`a[]`, `b[0]`); only `bodyAll()` builds the nesting.
+`bodyAll()` takes a single value out as a string, keeps two or more values with the same name as a list `["a", "b"]`, and builds lists for `a[]=` and indexed keys.
+
+| Sent | `bodyQuery()` / `bodyForm()` | `bodyAll()` |
+| --- | --- | --- |
+| `?s=a` | `["a"]` | `"a"` |
+| `?s=a&s=b` | `["a", "b"]` | `["a", "b"]` |
+| `?e=` | `[""]` | `""` |
+| `?t[]=1` | key `t[]` holding `["1"]` | `t` holding `["1"]` |
+
+The getters read a list holding one value as that value (`getInt` and friends since 3.2.0; up to 3.1.1, `bodyQuery().getInt("page")` was a 500).
+**When the same name comes two or more times, `getString` quietly returns the first value, and `getInt` and friends throw `DataConversionException`.**
+For a field that takes one value, add `single()` to its rule ([validation](./validation)).
+**Do not take a value with `get(...)` and check `instanceof String`** — in `bodyQuery()` even an ordinary value is a list.
+
 **`Request` is not a `Data`.** You cannot read it like `context.request().getString("title")` (that is a compile error).
 Go through one of the methods in the table above (usually `bodyAll()`).
 
@@ -1095,12 +1113,19 @@ They run in the order you stacked them and **stop at the first failure** (one er
 | Character classes | `characterType(CharacterType[])` / `characterType(Character[])` / both |
 | Your own | `custom(IValidator)` |
 | Conditional | `insertRequired()` |
+| Number of values | `single()` (3.2.0) |
 
 > [!NOTE]
 > **Everything other than `empty()` lets empty through.**
 > `textLengthMax(100)` means "at most 100 characters, if there is a value";
 > an empty string or `null` is not an error. **Always write required as `empty()`.**
 > `empty()` also fails **when the key was not sent at all**.
+
+> [!NOTE]
+> **Rules check a list one element at a time.**
+> `?age=5&age=6` passes `integer()`, and then `getInt("age")` throws `DataConversionException` (500).
+> **Add `single()` to a field that takes one value** (3.2.0). It fails two or more values and nested values with a 422 (type `Single`).
+> A list holding one value (`["5"]`) passes, and so do empty and missing values (it does not make the field required).
 
 > [!NOTE]
 > **Format checks are matched against the whole value.**
@@ -7006,6 +7031,20 @@ batch_manager {
 
 **If the user name or password is empty, the screen is not mounted at all** (only an error is logged). It is never published without authentication.
 
+The history and batch lists use cursor paging (since 3.1.2). History is newest first and batches are in class-name order;
+you move with "previous" and "next". Later pages stay fast however much history piles up, and a batch that runs while
+the screen is open does not make the same row show up twice. In exchange, there are no page numbers and no total count.
+
+When you call the API from a script, pass `next` from the response (or `null` when there is none) as `after` in the
+next request, and `previous` as `before`.
+
+```json
+POST /jimble/batch/manager/api/history   {"per": 50, "after": 1234}
+→ {"rows": [...], "next": 1184, "previous": 1233}
+```
+
+`per` is 1 to 100 (20 when omitted); anything else is a 400. Pass only one of `after` and `before`.
+
 
 
 ---
@@ -8201,7 +8240,7 @@ export PATH="$PWD/jimble-cli/build/install/jimble/bin:$PATH"
 
 ```bash
 $ jimble version
-jimble 3.1.2-SNAPSHOT
+jimble 3.2.1-SNAPSHOT
 ```
 
 If you would rather not type that every time, add the `export` above to your
@@ -8225,7 +8264,7 @@ ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
 ### Using a jimble you built yourself
 
 The `build.gradle.kts` that `jimble new` writes points at **the version the CLI
-was built from**. If that version is not published (`3.1.2-SNAPSHOT`, say),
+was built from**. If that version is not published (`3.2.1-SNAPSHOT`, say),
 **publish it locally first**.
 
 ```bash
@@ -8360,9 +8399,9 @@ There are three. **Add only the ones you need.**
 ```kotlin
 plugins {
 	application
-	id("io.jimble.jte") version "3.1.1"
-	id("io.jimble.run") version "3.1.1"
-	id("io.jimble.db")  version "3.1.1"
+	id("io.jimble.jte") version "3.2.0"
+	id("io.jimble.run") version "3.2.0"
+	id("io.jimble.db")  version "3.2.0"
 }
 ```
 
@@ -8409,9 +8448,9 @@ rootProject.name = "memo"
 // build.gradle.kts
 plugins {
 	application
-	id("io.jimble.jte") version "3.1.1"   // if you use src/main/jte
-	id("io.jimble.run") version "3.1.1"   // if you want hot reload
-	id("io.jimble.db")  version "3.1.1"   // if you use a database
+	id("io.jimble.jte") version "3.2.0"   // if you use src/main/jte
+	id("io.jimble.run") version "3.2.0"   // if you want hot reload
+	id("io.jimble.db")  version "3.2.0"   // if you use a database
 }
 
 repositories {
@@ -8427,7 +8466,7 @@ java {
 }
 
 dependencies {
-	implementation("io.jimble:jimble-web:3.1.1")
+	implementation("io.jimble:jimble-web:3.2.0")
 
 	testImplementation(platform("org.junit:junit-bom:5.11.4"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -8461,7 +8500,7 @@ jimbleRun {
 >
 > ```
 > Dependency resolution is looking for a library compatible with JVM runtime version 21,
-> but 'io.jimble:jimble-web:3.1.1' is only compatible with JVM runtime version 25 or newer
+> but 'io.jimble:jimble-web:3.2.0' is only compatible with JVM runtime version 25 or newer
 > ```
 
 ## Which artifact to depend on

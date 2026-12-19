@@ -270,6 +270,45 @@
 <p><strong>あるのに読めない値</strong>（<code>&quot;abc&quot;</code> を <code>getInt</code> で読むなど）は <code>DataConversionException</code> です（黙って <code>0</code> になりません）。
 **利用者の入力は、先に <a href="./validation">検証</a> を通してください。**通さずに読んで例外になると 500 です。
 既定値を渡す形（<code>getInt(&quot;page&quot;, 1)</code>）は、無い・空欄のときだけ既定値を返します。</p>
+<h3 id="クエリとフォームの値の型">クエリとフォームの値の型<a class="anchor" href="#クエリとフォームの値の型">#</a></h3>
+<p><strong><code>bodyQuery()</code> と <code>bodyForm()</code> の値は、1つでもリストです</strong>（<code>?status=published</code> は <code>[&quot;published&quot;]</code>、<code>?e=</code> は <code>[&quot;&quot;]</code>）。
+キーも送られたまま（<code>a[]</code>・<code>b[0]</code>）で、入れ子に組むのは <code>bodyAll()</code> だけです。
+<code>bodyAll()</code> は1つの値を取り出して文字にし、同じ名前が2つ以上なら <code>[&quot;a&quot;, &quot;b&quot;]</code> のリストのまま、<code>a[]=</code> と添字の形はリストで組みます。</p>
+<table>
+<thead>
+<tr>
+<th>送ったもの</th>
+<th><code>bodyQuery()</code> / <code>bodyForm()</code></th>
+<th><code>bodyAll()</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>?s=a</code></td>
+<td><code>[&quot;a&quot;]</code></td>
+<td><code>&quot;a&quot;</code></td>
+</tr>
+<tr>
+<td><code>?s=a&amp;s=b</code></td>
+<td><code>[&quot;a&quot;, &quot;b&quot;]</code></td>
+<td><code>[&quot;a&quot;, &quot;b&quot;]</code></td>
+</tr>
+<tr>
+<td><code>?e=</code></td>
+<td><code>[&quot;&quot;]</code></td>
+<td><code>&quot;&quot;</code></td>
+</tr>
+<tr>
+<td><code>?t[]=1</code></td>
+<td>キー <code>t[]</code> に <code>[&quot;1&quot;]</code></td>
+<td><code>t</code> に <code>[&quot;1&quot;]</code></td>
+</tr>
+</tbody>
+</table>
+<p>getter は1つの値だけのリストをその値として読みます（<code>getInt</code> などは 3.2.0 から。3.1.1 までは <code>bodyQuery().getInt(&quot;page&quot;)</code> が 500）。
+<strong>同じ名前が2つ以上来ると、<code>getString</code> は黙って先頭を返し、<code>getInt</code> などは <code>DataConversionException</code> です。</strong>
+1つだけを受ける項目は、検証に <code>single()</code> を積んでください（<a href="./validation">検証</a>）。
+<strong><code>get(...)</code> で受けて <code>instanceof String</code> で確かめないでください</strong>——<code>bodyQuery()</code> では普通の値もリストです。</p>
 <p><strong><code>Request</code> は <code>Data</code> ではありません。</strong><code>context.request().getString(&quot;title&quot;)</code> のようには読めません（コンパイルエラーです）。
 上の表のどれか（ふつうは <code>bodyAll()</code>）を通してください。</p>
 <pre class="code"><code class="lang-java">Data input = context.request().bodyAll();
@@ -420,6 +459,7 @@ context.response().code(upstream.statusCode()).send(upstream.body(), <span class
 		<p class="section">このページ</p>
 		<ul>
 			<li class="level-2"><a href="#入力を読む">入力を読む</a></li>
+			<li class="level-3"><a href="#クエリとフォームの値の型">クエリとフォームの値の型</a></li>
 			<li class="level-2"><a href="#ヘッダと-cookie同じ名前が2つ来たとき">ヘッダと Cookie（同じ名前が2つ来たとき）</a></li>
 			<li class="level-2"><a href="#入れ子のパラメータ">入れ子のパラメータ</a></li>
 			<li class="level-2"><a href="#検証する">検証する</a></li>

@@ -298,6 +298,10 @@
 <td>分岐</td>
 <td><code>insertRequired()</code></td>
 </tr>
+<tr>
+<td>値の数</td>
+<td><code>single()</code>（3.2.0）</td>
+</tr>
 </tbody>
 </table>
 <div class="callout callout-note"><p class="callout-title">補足</p>
@@ -305,6 +309,12 @@
 <code>textLengthMax(100)</code> は「入っているなら 100 文字以内」という意味で、
 空文字や <code>null</code> はエラーにしません。<strong>必須は必ず <code>empty()</code> で書いてください。</strong>
 <code>empty()</code> は<strong>キーごと送られてこないときも</strong>落とします。</p>
+</div>
+<div class="callout callout-note"><p class="callout-title">補足</p>
+<p><strong>規則はリストの要素を1つずつ見ます。</strong>
+<code>?age=5&amp;age=6</code> は <code>integer()</code> を通り、そのあと <code>getInt(&quot;age&quot;)</code> が <code>DataConversionException</code>（500）になります。
+<strong>1つの値だけを受ける項目には <code>single()</code> を積んでください</strong>（3.2.0）。2つ以上の値と入れ子を 422（種別 <code>Single</code>、文言「値は1つだけ指定してください」）で落とします。
+1つの値だけのリスト（<code>[&quot;5&quot;]</code>）は通し、空や送られない値も通します（必須にはしません）。</p>
 </div>
 <div class="callout callout-note"><p class="callout-title">補足</p>
 <p><strong>形の検証は、値の全体と突き合わせます。</strong>

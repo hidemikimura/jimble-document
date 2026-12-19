@@ -684,6 +684,24 @@ Data json = response.json();
 **利用者の入力は、先に [検証](./validation) を通してください。**通さずに読んで例外になると 500 です。
 既定値を渡す形（`getInt("page", 1)`）は、無い・空欄のときだけ既定値を返します。
 
+### クエリとフォームの値の型
+
+**`bodyQuery()` と `bodyForm()` の値は、1つでもリストです**（`?status=published` は `["published"]`、`?e=` は `[""]`）。
+キーも送られたまま（`a[]`・`b[0]`）で、入れ子に組むのは `bodyAll()` だけです。
+`bodyAll()` は1つの値を取り出して文字にし、同じ名前が2つ以上なら `["a", "b"]` のリストのまま、`a[]=` と添字の形はリストで組みます。
+
+| 送ったもの | `bodyQuery()` / `bodyForm()` | `bodyAll()` |
+| --- | --- | --- |
+| `?s=a` | `["a"]` | `"a"` |
+| `?s=a&s=b` | `["a", "b"]` | `["a", "b"]` |
+| `?e=` | `[""]` | `""` |
+| `?t[]=1` | キー `t[]` に `["1"]` | `t` に `["1"]` |
+
+getter は1つの値だけのリストをその値として読みます（`getInt` などは 3.2.0 から。3.1.1 までは `bodyQuery().getInt("page")` が 500）。
+**同じ名前が2つ以上来ると、`getString` は黙って先頭を返し、`getInt` などは `DataConversionException` です。**
+1つだけを受ける項目は、検証に `single()` を積んでください（[検証](./validation)）。
+**`get(...)` で受けて `instanceof String` で確かめないでください**——`bodyQuery()` では普通の値もリストです。
+
 **`Request` は `Data` ではありません。**`context.request().getString("title")` のようには読めません（コンパイルエラーです）。
 上の表のどれか（ふつうは `bodyAll()`）を通してください。
 
@@ -1084,12 +1102,19 @@ ValidationRule rule = new ValidationRule()
 | 文字種 | `characterType(CharacterType[])` / `characterType(Character[])` / 両方 |
 | 自作 | `custom(IValidator)` |
 | 分岐 | `insertRequired()` |
+| 値の数 | `single()`（3.2.0） |
 
 > [!NOTE]
 > **`empty()` 以外は、空を通します。**
 > `textLengthMax(100)` は「入っているなら 100 文字以内」という意味で、
 > 空文字や `null` はエラーにしません。**必須は必ず `empty()` で書いてください。**
 > `empty()` は**キーごと送られてこないときも**落とします。
+
+> [!NOTE]
+> **規則はリストの要素を1つずつ見ます。**
+> `?age=5&age=6` は `integer()` を通り、そのあと `getInt("age")` が `DataConversionException`（500）になります。
+> **1つの値だけを受ける項目には `single()` を積んでください**（3.2.0）。2つ以上の値と入れ子を 422（種別 `Single`、文言「値は1つだけ指定してください」）で落とします。
+> 1つの値だけのリスト（`["5"]`）は通し、空や送られない値も通します（必須にはしません）。
 
 > [!NOTE]
 > **形の検証は、値の全体と突き合わせます。**
@@ -6811,6 +6836,19 @@ batch_manager {
 
 **ユーザー名かパスワードが空だと、画面は組み込まれません**（エラーのログが出るだけです）。認証の無いまま公開されることはありません。
 
+履歴とバッチの一覧はカーソル型のページングです（3.1.2 から）。履歴は新しい順、バッチはクラス名の順に並び、
+「前へ」「次へ」で辿ります。履歴がどれだけ溜まっても後ろのページが遅くならず、開いている間にバッチが動いても同じ行が二度出ません。
+代わりにページ番号と総件数は出ません。
+
+API をスクリプトから叩くときは、応答の `next`（無ければ `null`）を次の要求の `after` に、`previous` を `before` に渡します。
+
+```json
+POST /jimble/batch/manager/api/history   {"per": 50, "after": 1234}
+→ {"rows": [...], "next": 1184, "previous": 1233}
+```
+
+`per` は 1〜100（省くと 20）で、外れると 400 です。`after` と `before` は片方だけ渡します。
+
 
 
 ---
@@ -7977,7 +8015,7 @@ export PATH="$PWD/jimble-cli/build/install/jimble/bin:$PATH"
 
 ```bash
 $ jimble version
-jimble 3.1.2-SNAPSHOT
+jimble 3.2.1-SNAPSHOT
 ```
 
 毎回書きたくなければ、`~/.zshrc` に上の `export` を足すか、リンクを張ってください。
@@ -8000,7 +8038,7 @@ ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
 ### 手元でビルドした jimble を使うとき
 
 `jimble new` が作る `build.gradle.kts` は、**CLI をビルドした版**を参照します。
-公開していない版（`3.1.2-SNAPSHOT` など）なら、**先にローカルへ publish**してください。
+公開していない版（`3.2.1-SNAPSHOT` など）なら、**先にローカルへ publish**してください。
 
 ```bash
 ./gradlew publishToMavenLocal
@@ -8130,9 +8168,9 @@ jar の `Implementation-Version` を読んでいます。
 ```kotlin
 plugins {
 	application
-	id("io.jimble.jte") version "3.1.1"
-	id("io.jimble.run") version "3.1.1"
-	id("io.jimble.db")  version "3.1.1"
+	id("io.jimble.jte") version "3.2.0"
+	id("io.jimble.run") version "3.2.0"
+	id("io.jimble.db")  version "3.2.0"
 }
 ```
 
@@ -8177,9 +8215,9 @@ rootProject.name = "memo"
 // build.gradle.kts
 plugins {
 	application
-	id("io.jimble.jte") version "3.1.1"   // src/main/jte を使うなら
-	id("io.jimble.run") version "3.1.1"   // ホットリロードを使うなら
-	id("io.jimble.db")  version "3.1.1"   // DB を使うなら
+	id("io.jimble.jte") version "3.2.0"   // src/main/jte を使うなら
+	id("io.jimble.run") version "3.2.0"   // ホットリロードを使うなら
+	id("io.jimble.db")  version "3.2.0"   // DB を使うなら
 }
 
 repositories {
@@ -8195,7 +8233,7 @@ java {
 }
 
 dependencies {
-	implementation("io.jimble:jimble-web:3.1.1")
+	implementation("io.jimble:jimble-web:3.2.0")
 
 	testImplementation(platform("org.junit:junit-bom:5.11.4"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -8229,7 +8267,7 @@ jimbleRun {
 >
 > ```
 > Dependency resolution is looking for a library compatible with JVM runtime version 21,
-> but 'io.jimble:jimble-web:3.1.1' is only compatible with JVM runtime version 25 or newer
+> but 'io.jimble:jimble-web:3.2.0' is only compatible with JVM runtime version 25 or newer
 > ```
 
 ## どれを依存に足すか

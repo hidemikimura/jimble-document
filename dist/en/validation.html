@@ -298,6 +298,10 @@
 <td>Conditional</td>
 <td><code>insertRequired()</code></td>
 </tr>
+<tr>
+<td>Number of values</td>
+<td><code>single()</code> (3.2.0)</td>
+</tr>
 </tbody>
 </table>
 <div class="callout callout-note"><p class="callout-title">Note</p>
@@ -305,6 +309,12 @@
 <code>textLengthMax(100)</code> means &quot;at most 100 characters, if there is a value&quot;;
 an empty string or <code>null</code> is not an error. <strong>Always write required as <code>empty()</code>.</strong>
 <code>empty()</code> also fails <strong>when the key was not sent at all</strong>.</p>
+</div>
+<div class="callout callout-note"><p class="callout-title">Note</p>
+<p><strong>Rules check a list one element at a time.</strong>
+<code>?age=5&amp;age=6</code> passes <code>integer()</code>, and then <code>getInt(&quot;age&quot;)</code> throws <code>DataConversionException</code> (500).
+<strong>Add <code>single()</code> to a field that takes one value</strong> (3.2.0). It fails two or more values and nested values with a 422 (type <code>Single</code>).
+A list holding one value (<code>[&quot;5&quot;]</code>) passes, and so do empty and missing values (it does not make the field required).</p>
 </div>
 <div class="callout callout-note"><p class="callout-title">Note</p>
 <p><strong>Format checks are matched against the whole value.</strong>
