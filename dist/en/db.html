@@ -387,6 +387,10 @@ error.</p>
 <td>Not available. PostgreSQL has no hints, and silently dropping them would hide the slowdown, so it refuses</td>
 </tr>
 <tr>
+<td><code>optimizerHint</code> (optimizer hints, 3.3.0)</td>
+<td>Not available, refused for the same reason as index hints. To cap the running time, use <code>statement_timeout</code></td>
+</tr>
+<tr>
 <td><code>Dsl.match(...)</code> (full-text search)</td>
 <td>Not available. <code>to_tsvector</code> tokenizes differently and scores differently, so we do not silently substitute it</td>
 </tr>
@@ -405,7 +409,7 @@ error.</p>
 <code>Dsl.concat(...)</code> becomes <code>||</code> on PostgreSQL (PostgreSQL's <code>concat()</code> swallows
 NULL as an empty string, so swapping the name alone would change the result
 compared with MySQL).</p>
-<p>When you really do want the product's own syntax, <code>Dsl.freeSql(...)</code> is the way out.</p>
+<p>When you really do want the product's own syntax, <code>new FreeSQL(...)</code> is the way out.</p>
 <h3 id="things-to-watch">Things to watch<a class="anchor" href="#things-to-watch">#</a></h3>
 <ul>
 <li><strong>Spatial functions take their coordinates in a different order.</strong> SRID 4326 on

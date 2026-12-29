@@ -285,6 +285,85 @@ RateLimit.of(context -&gt; context.session().id(), <span class="h-n">10</span>, 
 </tbody>
 </table>
 <p>**<code>before</code> より前で止めます。**認証や DB を触らせないためです。</p>
+<h2 id="返すものを自分で決める">返すものを自分で決める<a class="anchor" href="#返すものを自分で決める">#</a></h2>
+<p><strong><code>RateLimits.tryConsume</code> は数えるだけで、応答には触りません</strong>（3.3.0 から）。ヘッダも 429 も付かないので、
+自前の画面を出す・一部だけ省く・204 で黙って捨てる、を呼ぶ側で決められます。
+残りの回数を利用者に見せたくないときにも使えます。</p>
+<p>超えたら画面を出す：</p>
+<pre class="code"><code class="lang-java"><span class="h-k">static</span> <span class="h-k">final</span> RateLimit SEARCH = RateLimit.of(
+	context -&gt; <span class="h-s">"search:"</span> + context.request().proxyAddress(), <span class="h-n">30</span>, Duration.ofMinutes(<span class="h-n">1</span>));
+
+get(<span class="h-s">"/search"</span>, context -&gt; {
+
+	RateLimitResult result = RateLimits.tryConsume(context, SEARCH);
+
+	<span class="h-k">if</span> (!result.allowed()) {
+		context.response()
+			.setResponseHeader(RateLimits.HEADER_RETRY_AFTER, String.valueOf(result.retryAfterSeconds()))
+			.code(RateLimits.STATUS_CODE)
+			.view(<span class="h-s">"error/busy.jte"</span>);
+		<span class="h-k">return</span>;
+	}
+
+	context.response().view(<span class="h-s">"search.jte"</span>);
+
+});
+</code></pre>
+<p>重い一部分だけを省き、残りは 200 で返す：</p>
+<pre class="code"><code class="lang-java"><span class="h-k">static</span> <span class="h-k">final</span> RateLimit RECOMMEND = RateLimit.of(
+	context -&gt; <span class="h-s">"recommend:"</span> + context.request().proxyAddress(), <span class="h-n">10</span>, Duration.ofMinutes(<span class="h-n">1</span>));
+
+get(<span class="h-s">"/api/items/{id}"</span>, context -&gt; {
+
+	context.response().json(<span class="h-s">"item"</span>, findItem(context));
+
+	<span class="h-k">if</span> (RateLimits.tryConsume(context, RECOMMEND).allowed()) {
+		context.response().json(<span class="h-s">"recommends"</span>, findRecommends(context));   <span class="h-c">// 重い</span>
+	}
+
+});
+</code></pre>
+<table>
+<thead>
+<tr>
+<th><code>RateLimitResult</code></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>allowed()</code></td>
+<td>通してよいか</td>
+</tr>
+<tr>
+<td><code>remaining()</code></td>
+<td>あと何回通せるか（数えなかったときは上限）</td>
+</tr>
+<tr>
+<td><code>retryAfterSeconds()</code></td>
+<td>待つ秒数。<code>Retry-After</code> にそのまま書けます（切り上げ。止めたなら最低 1、通したなら 0）</td>
+</tr>
+<tr>
+<td><code>counted()</code></td>
+<td>数えたか</td>
+</tr>
+</tbody>
+</table>
+<p><strong>数えなかったときは許可を返します</strong>（<code>counted()</code> が <code>false</code>）。設定でオフ・<code>exclude</code> に当たった・鍵が空・置き場が使えない（ログに出ます）のどれかです。</p>
+<div class="callout callout-trap"><p class="callout-title">落とし穴</p>
+<p>**同じ宣言をルートに載せたまま <code>tryConsume</code> を呼ぶと、1つのリクエストで2回数えます。**どちらか片方にしてください。
+また、数える単位・回数・時間が同じなら、<strong>別のつもりの宣言とも枠を分け合います</strong>。上の例のように、単位の頭に用途（<code>search:</code>）を付けて分けます。</p>
+<p>頭に用途を付けた鍵は空になりません。**ID が無いときに <code>&quot;mail:null&quot;</code> を渡すと、ID の無い人どうしが1つの枠を分け合います。**数えたくないなら、鍵に <code>null</code> か空文字を渡してください。</p>
+</div>
+<p><code>WebContext</code> の無いところ（MQ・バッチ）では、鍵を直に渡します。</p>
+<pre class="code"><code class="lang-java">RateLimitResult result = RateLimits.tryConsume(<span class="h-s">"mail:"</span> + userId, <span class="h-n">10</span>, Duration.ofHours(<span class="h-n">1</span>));
+</code></pre>
+<p>バッチや MQ を Web と別のプロセスで動かしているなら、置き場は <code>redis</code> か <code>db</code> にします（<code>memory</code> はプロセスごとに数えます）。
+<code>RateLimits</code> は <code>jimble-web</code> にあります。<code>jimble-batch</code> と <code>jimble-mq</code> は <code>jimble-web</code> を連れてこないので、別のプロジェクトなら依存に足してください。</p>
+<div class="callout callout-note"><p class="callout-title">補足</p>
+<p>置き場が <code>db</code> のときは、呼ぶ側とは<strong>別の接続</strong>で数えて、その場で確定します。呼ぶ側のトランザクションが巻き戻っても、数えた1回は戻りません。
+トランザクションの中で呼ぶと、その間は接続を2本使うので、始める前に呼んでください。</p>
+</div>
 <h2 id="置き場">置き場<a class="anchor" href="#置き場">#</a></h2>
 <pre class="code"><code class="lang-conf">rate_limit {
 	store   = <span class="h-s">"memory"</span>   <span class="h-c"># memory | redis | db</span>
@@ -351,6 +430,7 @@ RateLimit.of(context -&gt; context.session().id(), <span class="h-n">10</span>, 
 			<li class="level-2"><a href="#数え方">数え方</a></li>
 			<li class="level-2"><a href="#数える単位">数える単位</a></li>
 			<li class="level-2"><a href="#止めたときに返るもの">止めたときに返るもの</a></li>
+			<li class="level-2"><a href="#返すものを自分で決める">返すものを自分で決める</a></li>
 			<li class="level-2"><a href="#置き場">置き場</a></li>
 		</ul>
 	</nav>

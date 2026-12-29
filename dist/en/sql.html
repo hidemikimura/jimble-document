@@ -278,6 +278,29 @@ collapsing it to <code>IN (NULL)</code> <strong>matches no row and quietly retur
 <p><strong>Compare with <code>NULL</code> using <code>is_null()</code> / <code>is_not_null()</code>.</strong>
 <code>eq(null)</code> / <code>not(null)</code> throw <code>SqlBuildException</code> while the SQL is being built, because <code>= NULL</code> matches no row.</p>
 </div>
+<h2 id="exists-correlated-subqueries"><code>EXISTS</code> (correlated subqueries)<a class="anchor" href="#exists-correlated-subqueries">#</a></h2>
+<p>Pass a subquery to <code>Dsl.exists(...)</code> / <code>Dsl.notExists(...)</code> (since 3.3.0).</p>
+<pre class="code"><code class="lang-java"><span class="h-c">// Posts that have a published comment</span>
+SQL.select()
+	.from(Post.instance())
+	.where(Dsl.exists(SQL.select(Comment.id)
+		.from(Comment.instance())
+		.where(Comment.post_id.eq(Post.id), Comment.published.eq(<span class="h-k">true</span>))))
+<span class="h-c">// WHERE ( EXISTS (SELECT ... FROM comment WHERE (comment.post_id = post.id) AND (comment.published = ?)))</span>
+</code></pre>
+<p>They work inside <code>and</code> / <code>or</code> / <code>Dsl.anyOf</code>, and in the <code>where</code> of <code>UPDATE</code> / <code>DELETE</code>.</p>
+<div class="callout callout-trap"><p class="callout-title">Trap</p>
+<p><strong>Write the link to the outer table (<code>Comment.post_id.eq(Post.id)</code>) in the subquery's <code>where</code>.</strong>
+If you forget it, every post matches as soon as there is a single comment, and nothing throws.</p>
+</div>
+<div class="callout callout-trap"><p class="callout-title">Trap</p>
+<p><strong><code>column.exists(...)</code> is not usable</strong> (<code>SqlBuildException</code> while building). <code>EXISTS</code> has no left-hand side.
+Up to 3.2.0 it built <code>column EXISTS (...)</code>, which was always a syntax error in the database.</p>
+</div>
+<div class="callout callout-note"><p class="callout-title">Note</p>
+<p><code>not_in(subquery)</code> matches nothing when the subquery's column contains even one <code>NULL</code> (that is how SQL works).
+To look for &quot;has none&quot;, use <code>Dsl.notExists(...)</code>.</p>
+</div>
 <h2 id="joins">Joins<a class="anchor" href="#joins">#</a></h2>
 <pre class="code"><code class="lang-java">SQL.select()
 	.from(Post.instance())
@@ -324,6 +347,68 @@ Calling it twice joins the conditions with AND. <strong>Calling <code>on()</code
 A hint keeps using that index even after the data grows and another index would be faster. If you use one, confirm with <code>EXPLAIN</code> that it works.</p>
 <p><strong>PostgreSQL has no hints, so building it raises <code>DialectException</code></strong> (it is not silently dropped; dropping it would leave &quot;fast on MySQL, slow on PostgreSQL&quot; unnoticed).</p>
 </div>
+<h3 id="optimizer-hints-mysql">Optimizer hints (MySQL)<a class="anchor" href="#optimizer-hints-mysql">#</a></h3>
+<p><code>optimizerHint(...)</code> writes <code>/*+ ... */</code> right after <code>SELECT</code> (since 3.3.0).</p>
+<pre class="code"><code class="lang-java">SQL.select()
+	.from(Post.instance())
+	.where(Post.title.like(keyword))
+	.optimizerHint(<span class="h-s">"MAX_EXECUTION_TIME(1000)"</span>)      <span class="h-c">// SELECT /*+ MAX_EXECUTION_TIME(1000) */ ...</span>
+</code></pre>
+<p>With <code>MAX_EXECUTION_TIME(1000)</code>, MySQL stops the query after one second (<code>SqlExecuteException</code>). It suits search lists that can get heavy.
+Call it more than once and the hints line up in the order you called.</p>
+<div class="callout callout-trap"><p class="callout-title">Trap</p>
+<p><strong>Never pass user input.</strong> The text goes into the SQL as is (it cannot be a <code>?</code> parameter).
+Text containing <code>*/</code>, <code>/*</code>, <code>?</code> or control characters (line breaks and so on), or empty text, is a <code>SqlBuildException</code> right at the call. Whether the hint itself is correct is not checked.</p>
+</div>
+<ul>
+<li><strong>MySQL ignores a misspelled or ineffective hint instead of failing</strong> (a warning only). Confirm with <code>EXPLAIN</code></li>
+<li><strong>MariaDB 11.4 skips the hint as a plain comment</strong> (<code>MAX_EXECUTION_TIME</code> has no effect either). On MariaDB, use <code>max_statement_time</code></li>
+<li>It also goes into the count SQL (<code>selectListWithRowCount</code>, <code>countUpTo</code>), in both the outer and the inner <code>SELECT</code> (<code>MAX_EXECUTION_TIME</code> only works in the outer one, index and join hints only in the inner one)</li>
+<li>It survives <code>copy()</code> and <code>SQL.template</code>. A hint cannot hold a value marker (<code>Dsl.param</code>)</li>
+<li><strong>On PostgreSQL, building it raises <code>DialectException</code></strong> (it is not silently dropped). To cap the running time, use <code>statement_timeout</code></li>
+</ul>
+<h2 id="subqueries-in-from-sqlsub">Subqueries in <code>FROM</code> (<code>SQL.sub</code>)<a class="anchor" href="#subqueries-in-from-sqlsub">#</a></h2>
+<p>Pass <code>SQL.sub(subquery, &quot;alias&quot;)</code> to <code>from</code> or a join (since 3.3.0).</p>
+<pre class="code"><code class="lang-java">SubQuery hits = SQL.sub(
+	SQL.select(Comment.post_id, Dsl.count().as(<span class="h-s">"n"</span>))
+		.from(Comment.instance())
+		.where(Comment.published.eq(<span class="h-k">true</span>))
+		.groupBy(Comment.post_id), <span class="h-s">"hits"</span>);
+
+List&lt;Data&gt; rows = db.selectList(SQL.select(Post.title, hits.column(<span class="h-s">"n"</span>))
+	.from(Post.instance())
+	.inner(hits).on(hits.column(<span class="h-s">"post_id"</span>).eq(Post.id))
+	.where(hits.column(<span class="h-s">"n"</span>).ge(<span class="h-n">10L</span>)));
+
+rows.getFirst().getData(<span class="h-s">"hits"</span>).getLong(<span class="h-s">"n"</span>);      <span class="h-c">// the result nests under the alias</span>
+</code></pre>
+<ul>
+<li><strong>Refer to its columns with <code>hits.column(&quot;name&quot;)</code>, and list them in the <code>SELECT</code> yourself.</strong> The name is the column name in the inner <code>SELECT</code>, or the one given with <code>as(...)</code>.
+<code>SQL.select()</code> without columns is a <code>SqlBuildException</code> when <code>from</code> holds only the subquery; joined to a table, only the table's columns come out</li>
+<li>Do not repeat a name inside (the <code>id</code> of two joined tables, for example). Tell them apart with <code>as(...)</code></li>
+<li>The alias is up to 64 letters, digits, <code>_</code> and <code>$</code>. <code>__</code> and a trailing <code>_</code> are not allowed (<code>__</code> separates table names in results)</li>
+<li>Values bind in the order written. Those of the inner <code>where</code> / <code>having</code> / <code>limit</code> come before those of the outer <code>where</code></li>
+<li><code>selectCached</code> is also cleared when a table inside changes. If the inner <code>FROM</code> is written with <code>new FreeSQL(...)</code> and its tables are unknown, the result is not cached</li>
+<li>The builder you pass is kept, not copied. Do not change it afterwards</li>
+<li>A builder whose <code>from</code> starts with a subquery cannot be used with <code>selectKeyset</code> or <code>selectListPerformance</code> (they need a table with a primary key first)</li>
+</ul>
+<h2 id="counting-up-to-a-limit-countupto">Counting up to a limit (<code>countUpTo</code>)<a class="anchor" href="#counting-up-to-a-limit-countupto">#</a></h2>
+<p>Where &quot;1000 or more&quot; is enough, this avoids counting every row (since 3.3.0).</p>
+<pre class="code"><code class="lang-java"><span class="h-k">long</span> hits = db.countUpTo(builder, <span class="h-n">1001</span>);
+String text = hits &gt; <span class="h-n">1000</span> ? <span class="h-s">"1000 or more"</span> : String.valueOf(hits);
+<span class="h-c">// SELECT COUNT(...) FROM (SELECT 1 ... WHERE ... LIMIT ?) ...</span>
+</code></pre>
+<p>It uses the builder's conditions, joins, <code>groupBy</code> and <code>having</code> as they are, and stops reading once the limit is reached. The builder is not changed.</p>
+<div class="callout callout-trap"><p class="callout-title">Trap</p>
+<p><strong>The builder's <code>limit</code> / <code>offset</code> / <code>paging</code> / <code>orderBy</code> and locks (<code>forUpdate</code> and so on) are ignored.</strong>
+That lets you pass the builder that fetches a page and count the total (same as the count in <code>selectListWithRowCount</code>).
+If you need the count after <code>limit</code>, wrap it in <code>SQL.sub</code> and take <code>Dsl.count()</code>.</p>
+</div>
+<ul>
+<li>With <code>groupBy</code> it counts the groups. It has to read until the grouping is done, so it may not stop early</li>
+<li><strong>When few rows match, the limit is never reached and it reads to the end.</strong> It does not make a condition without an index fast</li>
+<li>The limit is 1 or more (0 or less is a <code>SqlBuildException</code>). A <code>SQL.template</code> cannot be passed</li>
+</ul>
 <h2 id="inserting-updating-deleting">Inserting, updating, deleting<a class="anchor" href="#inserting-updating-deleting">#</a></h2>
 <pre class="code"><code class="lang-java"><span class="h-k">long</span> id = db.insertKey(
 	SQL.insert(Post.instance())
@@ -814,8 +899,12 @@ An unclosed one is picked up at the end of the execution (F-D-16), but that
 		<ul>
 			<li class="level-2"><a href="#selecting">Selecting</a></li>
 			<li class="level-2"><a href="#conditions">Conditions</a></li>
+			<li class="level-2"><a href="#exists-correlated-subqueries">EXISTS (correlated subqueries)</a></li>
 			<li class="level-2"><a href="#joins">Joins</a></li>
 			<li class="level-3"><a href="#index-hints-mysql">Index hints (MySQL)</a></li>
+			<li class="level-3"><a href="#optimizer-hints-mysql">Optimizer hints (MySQL)</a></li>
+			<li class="level-2"><a href="#subqueries-in-from-sqlsub">Subqueries in FROM (SQL.sub)</a></li>
+			<li class="level-2"><a href="#counting-up-to-a-limit-countupto">Counting up to a limit (countUpTo)</a></li>
 			<li class="level-2"><a href="#inserting-updating-deleting">Inserting, updating, deleting</a></li>
 			<li class="level-2"><a href="#using-functions">Using functions</a></li>
 			<li class="level-3"><a href="#the-list">The list</a></li>

@@ -341,12 +341,33 @@ install(() -&gt; assets);
 <p><code>/app/...</code> に来たとき、こう探します。</p>
 <ol>
 <li>実ファイルがあれば<strong>それを返す</strong>（<code>AssetHandler</code> と同じヘッダ）</li>
-<li>無ければ、そのパスから上へ順に <code>index.html</code> を探す</li>
+<li>無ければ、そのパスから上へ順に <code>index.html</code> を探す（<code>notFoundUnder</code> で指定した場所の下なら、探さずに 404）</li>
 <li>最後にベース直下の <code>index.html</code></li>
 <li>それも無ければ 404</li>
 </ol>
 <p><strong>通常のルートと共存します。</strong><code>/api/items</code> を先に書いてあれば SPA には食われません。
 ツリーの優先順（固定セグメント &gt; パスパラメータ &gt; ワイルドカード）がそのまま効きます。</p>
+<h3 id="cdn-の後ろに置くときはビルドした-jscss-の場所を指定する">CDN の後ろに置くときは、ビルドした JS・CSS の場所を指定する<a class="anchor" href="#cdn-の後ろに置くときはビルドした-jscss-の場所を指定する">#</a></h3>
+<pre class="code"><code class="lang-java">install(() -&gt; SpaHandler.mount(<span class="h-s">"/app"</span>, <span class="h-s">"test-spa"</span>, spa -&gt; spa
+	.notFoundUnder(<span class="h-s">"/assets/"</span>, <span class="h-s">"/img/"</span>)          <span class="h-c">// /app/assets/... と /app/img/...</span>
+));</code></pre>
+<p>指定した場所の下にファイルが無ければ、index.html ではなく <strong>404（<code>Cache-Control: no-store</code>）</strong> を返します。</p>
+<p><strong>指定しないと、無い JS の URL にも index.html が 200 で返ります。</strong>
+新旧の版が同時に動くリリースの間に、新しい index.html を受け取ったブラウザが <code>/app/assets/index-&lt;新しいハッシュ&gt;.js</code> を取りに来て、
+それが古いサーバーに届くと、ファイルが無いので HTML が返ります。
+CDN がその HTML を JS の URL に置くと、<strong>新しい版がそろったあとも、CDN から消えるまで画面が開きません。</strong></p>
+<ul>
+<li><strong>場所は SPA の入口からの相対です。</strong><code>/app</code> に置いた SPA の <code>/app/assets/...</code> なら <code>&quot;/assets/&quot;</code> と書きます
+（下の <code>route(...)</code> は入口も含めたパスなので、書き方が違います。<code>&quot;/app/assets/&quot;</code> と書くと効かないので、起動時に WARN が出ます）</li>
+<li>前後の <code>/</code> は有っても無くても同じです。その場所自身（<code>/app/assets</code>）も 404 になります。<code>/app/assets-list</code> は当たりません</li>
+<li>ファイルがあれば、これまでと同じ応答です。<code>route(...)</code> の書き換えより先に判定します</li>
+<li>空や <code>&quot;/&quot;</code>、<code>..</code>・<code>*</code>・<code>%</code> を含む場所は、起動時に <code>IllegalArgumentException</code> になります</li>
+<li>拡張子では判定しません。<code>/users/a.b</code> のような画面のパスまで 404 になるためです。<strong>指定しなければ、これまでどおり index.html を返します</strong></li>
+</ul>
+<div class="callout callout-note"><p class="callout-title">補足</p>
+<p>防ぐのは「CDN に HTML が残る」ことです。古いサーバーに届いた 1 回は 404 になります。
+それも無くすなら、JS・CSS を先に全部のサーバー（か CDN の置き場）へ配ってから、index.html を切り替えてください。</p>
+</div>
 <h3 id="パスごとに-indexhtml-を書き換える">パスごとに index.html を書き換える<a class="anchor" href="#パスごとに-indexhtml-を書き換える">#</a></h3>
 <p>クローラや OGP のために <code>&lt;title&gt;</code> や <code>&lt;meta&gt;</code> を差し替えたいときに使います。</p>
 <pre class="code"><code class="lang-java">install(() -&gt; SpaHandler.mount(<span class="h-s">"/app"</span>, <span class="h-s">"test-spa"</span>, spa -&gt; spa
@@ -502,6 +523,7 @@ Bot は最初の HTML しか見ないので、Bot に見えるものには影響
 			<li class="level-3"><a href="#条件付き-get">条件付き GET</a></li>
 			<li class="level-3"><a href="#無いもの">無いもの</a></li>
 			<li class="level-2"><a href="#spa">SPA</a></li>
+			<li class="level-3"><a href="#cdn-の後ろに置くときはビルドした-jscss-の場所を指定する">CDN の後ろに置くときは、ビルドした JS・CSS の場所を指定する</a></li>
 			<li class="level-3"><a href="#パスごとに-indexhtml-を書き換える">パスごとに index.html を書き換える</a></li>
 			<li class="level-3"><a href="#head-に-titleogp-を入れるspahead">head に title・OGP を入れる（SpaHead）</a></li>
 			<li class="level-2"><a href="#mpa">MPA</a></li>

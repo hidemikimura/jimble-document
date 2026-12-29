@@ -287,6 +287,85 @@ Declarations with exactly the same limit and duration share one bucket.</p>
 </table>
 <p><strong>It stops the request before <code>before</code> runs.</strong> So it never reaches your authentication
 or your DB.</p>
+<h2 id="deciding-the-response-yourself">Deciding the response yourself<a class="anchor" href="#deciding-the-response-yourself">#</a></h2>
+<p><strong><code>RateLimits.tryConsume</code> only counts; it never touches the response</strong> (since 3.3.0). No headers, no 429,
+so the caller decides: show your own page, leave one part out, or drop the request silently with a 204.
+It also suits the case where you do not want users to see how many attempts are left.</p>
+<p>Show a page when the limit is exceeded:</p>
+<pre class="code"><code class="lang-java"><span class="h-k">static</span> <span class="h-k">final</span> RateLimit SEARCH = RateLimit.of(
+	context -&gt; <span class="h-s">"search:"</span> + context.request().proxyAddress(), <span class="h-n">30</span>, Duration.ofMinutes(<span class="h-n">1</span>));
+
+get(<span class="h-s">"/search"</span>, context -&gt; {
+
+	RateLimitResult result = RateLimits.tryConsume(context, SEARCH);
+
+	<span class="h-k">if</span> (!result.allowed()) {
+		context.response()
+			.setResponseHeader(RateLimits.HEADER_RETRY_AFTER, String.valueOf(result.retryAfterSeconds()))
+			.code(RateLimits.STATUS_CODE)
+			.view(<span class="h-s">"error/busy.jte"</span>);
+		<span class="h-k">return</span>;
+	}
+
+	context.response().view(<span class="h-s">"search.jte"</span>);
+
+});
+</code></pre>
+<p>Leave out only the expensive part and return the rest with a 200:</p>
+<pre class="code"><code class="lang-java"><span class="h-k">static</span> <span class="h-k">final</span> RateLimit RECOMMEND = RateLimit.of(
+	context -&gt; <span class="h-s">"recommend:"</span> + context.request().proxyAddress(), <span class="h-n">10</span>, Duration.ofMinutes(<span class="h-n">1</span>));
+
+get(<span class="h-s">"/api/items/{id}"</span>, context -&gt; {
+
+	context.response().json(<span class="h-s">"item"</span>, findItem(context));
+
+	<span class="h-k">if</span> (RateLimits.tryConsume(context, RECOMMEND).allowed()) {
+		context.response().json(<span class="h-s">"recommends"</span>, findRecommends(context));   <span class="h-c">// expensive</span>
+	}
+
+});
+</code></pre>
+<table>
+<thead>
+<tr>
+<th><code>RateLimitResult</code></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>allowed()</code></td>
+<td>Whether to let it through</td>
+</tr>
+<tr>
+<td><code>remaining()</code></td>
+<td>How many are left (the limit itself when nothing was counted)</td>
+</tr>
+<tr>
+<td><code>retryAfterSeconds()</code></td>
+<td>Seconds to wait, ready for <code>Retry-After</code> (rounded up; at least 1 when denied, 0 when allowed)</td>
+</tr>
+<tr>
+<td><code>counted()</code></td>
+<td>Whether it was counted</td>
+</tr>
+</tbody>
+</table>
+<p><strong>When it does not count, it returns &quot;allowed&quot;</strong> (with <code>counted()</code> being <code>false</code>): rate limiting is off in the configuration, <code>exclude</code> matched, the key is empty, or the store is unavailable (which is logged).</p>
+<div class="callout callout-trap"><p class="callout-title">Trap</p>
+<p><strong>Call <code>tryConsume</code> with a declaration that is also on the route and one request is counted twice.</strong> Use one or the other.
+Also, declarations with the same key, limit and duration <strong>share a bucket even if you meant them to be separate</strong>. Prefix the key with its purpose (<code>search:</code>), as above.</p>
+<p>A prefixed key is never empty. <strong>Pass <code>&quot;mail:null&quot;</code> when there is no ID and everyone without an ID shares one bucket.</strong> If you do not want those counted, pass <code>null</code> or an empty string as the key.</p>
+</div>
+<p>Where there is no <code>WebContext</code> (MQ, batch), pass the key directly.</p>
+<pre class="code"><code class="lang-java">RateLimitResult result = RateLimits.tryConsume(<span class="h-s">"mail:"</span> + userId, <span class="h-n">10</span>, Duration.ofHours(<span class="h-n">1</span>));
+</code></pre>
+<p>If your batch or MQ worker runs in a separate process from the web server, set the store to <code>redis</code> or <code>db</code> (<code>memory</code> counts per process).
+<code>RateLimits</code> lives in <code>jimble-web</code>. Neither <code>jimble-batch</code> nor <code>jimble-mq</code> pulls it in, so add the dependency if the worker is a separate project.</p>
+<div class="callout callout-note"><p class="callout-title">Note</p>
+<p>With the <code>db</code> store, counting uses <strong>a separate connection</strong> and commits right away. If the caller's transaction rolls back, the attempt stays counted.
+Calling it inside a transaction holds two connections for that time, so call it before you begin one.</p>
+</div>
 <h2 id="where-the-counters-live">Where the counters live<a class="anchor" href="#where-the-counters-live">#</a></h2>
 <pre class="code"><code class="lang-conf">rate_limit {
 	store   = <span class="h-s">"memory"</span>   <span class="h-c"># memory | redis | db</span>
@@ -356,6 +435,7 @@ goes to the log.</p>
 			<li class="level-2"><a href="#how-it-counts">How it counts</a></li>
 			<li class="level-2"><a href="#what-it-counts-by">What it counts by</a></li>
 			<li class="level-2"><a href="#what-comes-back-when-it-stops-you">What comes back when it stops you</a></li>
+			<li class="level-2"><a href="#deciding-the-response-yourself">Deciding the response yourself</a></li>
 			<li class="level-2"><a href="#where-the-counters-live">Where the counters live</a></li>
 		</ul>
 	</nav>

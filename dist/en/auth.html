@@ -850,6 +850,26 @@ context.response().redirect(Mfa.isPending(context) ? <span class="h-s">"/login/c
 <p>Which means <strong><code>/login/code</code> needs <code>Auth.PUBLIC</code></strong> — it is a path people take before they
 are logged in. Do not add <code>Auth.NO_SESSION</code>: the half-way user lives in the session.</p>
 </div>
+<h3 id="a-result-instead-of-an-exception">A result instead of an exception<a class="anchor" href="#a-result-instead-of-an-exception">#</a></h3>
+<p><code>complete</code> throws an <code>HttpException</code>: <strong>429</strong> after too many attempts, <strong>401</strong> when nobody is waiting or the grace
+period has passed. If you would rather not deal with exceptions, use <code>Mfa.tryComplete</code> (since 3.3.0).</p>
+<pre class="code"><code class="lang-java">MfaResult result = Mfa.tryComplete(context, request.getString(<span class="h-s">"code"</span>));
+
+<span class="h-k">switch</span> (result.status()) {
+	<span class="h-k">case</span> OK          -&gt; context.response().redirect(<span class="h-s">"/"</span>);              <span class="h-c">// Auth.login has already run inside</span>
+	<span class="h-k">case</span> WRONG       -&gt; showError(context, <span class="h-s">"That code is not right"</span>);
+	<span class="h-k">case</span> LOCKED      -&gt; showError(context, <span class="h-s">"Try again in %d seconds"</span>.formatted(result.waitSeconds()));
+	<span class="h-k">case</span> NOT_PENDING -&gt; context.response().redirect(<span class="h-s">"/login"</span>);         <span class="h-c">// start over</span>
+}
+</code></pre>
+<p><code>Mfa.verify(userId, code)</code>, for use outside the login flow (re-checking before a sensitive action, say), has the
+same counterpart: <code>Mfa.check(userId, code)</code>, which returns <code>OK</code> / <code>WRONG</code> / <code>LOCKED</code>.</p>
+<ul>
+<li><strong>Only the way it is reported differs.</strong> The brute-force count (shared by <code>verify</code> and <code>check</code>), refusing a code
+twice, and single-use recovery codes are all the same</li>
+<li>On <code>LOCKED</code> <strong>the code was not looked at</strong>. Even the right code does not pass until the wait is over</li>
+<li>Misconfiguration (<code>auth.mfa.enabled = false</code>, for one) and DB failures still throw</li>
+</ul>
 <h3 id="enrolling">Enrolling<a class="anchor" href="#enrolling">#</a></h3>
 <pre class="code"><code class="lang-java">Mfa.Enrollment enrollment = Mfa.enroll(staffId, <span class="h-s">"member1@example.com"</span>);
 
@@ -957,7 +977,7 @@ back from. <strong>That is why the key is separate</strong> — use <code>auth.m
 </tr>
 <tr>
 <td>The shape</td>
-<td>Three free attempts, then 1 → 2 → 4 … seconds, capped at 300. Over the cap the answer is <strong>429</strong></td>
+<td>Three free attempts, then 1 → 2 → 4 … seconds, capped at 300. While waiting the answer is <strong>429</strong> (<code>LOCKED</code> from <code>check</code> / <code>tryComplete</code>)</td>
 </tr>
 <tr>
 <td>Window</td>
@@ -982,6 +1002,38 @@ stole the cookie remove the second factor</strong> — which is the whole of it.
 <code>attribute(Auth.FULL_AUTH, true)</code> on the route so only someone who <strong>just typed the
 password</strong> can get there.</p>
 </div>
+<h3 id="when-an-administrator-removes-someone-elses">When an administrator removes someone else's<a class="anchor" href="#when-an-administrator-removes-someone-elses">#</a></h3>
+<p><code>Mfa.disable</code> removes whatever is there at that moment. If the user re-enrols between the administrator
+confirming and the removal running, <strong>the new enrolment goes too</strong>. To remove only the enrolment you looked at,
+take its id first and pass it back (since 3.3.0).</p>
+<pre class="code"><code class="lang-java"><span class="h-c">// the confirmation screen: keep the id in a hidden field</span>
+Optional&lt;String&gt; id = Mfa.enrollmentId(userId);   <span class="h-c">// empty when nothing is active</span>
+
+<span class="h-c">// remove</span>
+<span class="h-k">if</span> (!Mfa.disableIf(userId, request.getString(<span class="h-s">"enrollment_id"</span>))) {
+	context.flash().put(<span class="h-s">"message"</span>, <span class="h-s">"The enrolment has changed. Please check again"</span>);
+}
+</code></pre>
+<ul>
+<li>On <code>false</code>, <strong>nothing is removed</strong> (the lockout record stays too). It is also <code>false</code> when the enrolment is
+already gone or the id is empty</li>
+<li>The id changes on every re-enrolment. <strong>Merely starting one (<code>enroll</code>) changes it</strong> — removal drops the staged
+enrolment as well, and this keeps one in progress from being thrown away silently. Signing in does not change it</li>
+<li>The secret cannot be worked out from the id. Use it for comparison only; its format is not promised</li>
+<li>The comparison and the removal are one transaction. You never end up with only the enrolment or only the
+recovery codes</li>
+</ul>
+<h3 id="showing-who-has-it-on-in-a-list">Showing who has it on in a list<a class="anchor" href="#showing-who-has-it-on-in-a-list">#</a></h3>
+<p>Calling <code>Mfa.isActive</code> per person runs one SQL statement per row. Ask for them together (since 3.3.0).</p>
+<pre class="code"><code class="lang-java">Set&lt;Long&gt; active = Mfa.activeUserIds(userIds);   <span class="h-c">// only the ids that are active</span>
+
+<span class="h-k">boolean</span> on = active.contains(row.getLong(<span class="h-s">"id"</span>));  <span class="h-c">// compare as Long (an Integer is never contained)</span>
+</code></pre>
+<ul>
+<li>The answer matches <code>isActive</code> (someone mid-enrolment is not included; empty when <code>auth.mfa.enabled = false</code>)</li>
+<li>One SQL statement (one per 1000 people beyond that), and none for an empty list. Secrets and recovery codes are not read</li>
+<li><code>null</code> elements are skipped and duplicates collapse into one. A <code>null</code> list throws</li>
+</ul>
 <h3 id="more-than-one-kind-of-login-2">More than one kind of login<a class="anchor" href="#more-than-one-kind-of-login-2">#</a></h3>
 <p>If your IDs come from <strong>separate tables</strong> — an operator console and a member admin screen,
 say — <strong>pass a realm.</strong> Without one, <code>staff.id = 1</code> and <code>member.id = 1</code> are treated as
@@ -1002,6 +1054,11 @@ Mfa.enroll(<span class="h-s">"operator"</span>, staff.id(), staff.email());
 Mfa.activate(<span class="h-s">"operator"</span>, staff.id(), code);
 Mfa.disable(<span class="h-s">"operator"</span>, staff.id());
 Mfa.remainingRecoveryCodes(<span class="h-s">"operator"</span>, staff.id());
+
+<span class="h-c">// ask for many, get a result back, remove only if unchanged</span>
+Mfa.activeUserIds(<span class="h-s">"operator"</span>, staffIds);
+Mfa.check(<span class="h-s">"operator"</span>, staff.id(), code);
+Mfa.disableIf(<span class="h-s">"operator"</span>, staff.id(), enrollmentId);   <span class="h-c">// taken with Mfa.enrollmentId("operator", staff.id())</span>
 </code></pre>
 <ul>
 <li><strong><code>complete()</code> takes no realm.</strong> It checks against the realm given to <code>pending</code> — if the
@@ -1537,12 +1594,15 @@ post(<span class="h-s">"/admin/passkey/login"</span>, c -&gt; {
 			<li class="level-3"><a href="#using-it-with-two-factor-auth">Using it with two-factor auth</a></li>
 			<li class="level-3"><a href="#what-this-does-not-do">What this does not do</a></li>
 			<li class="level-2"><a href="#two-factor-authentication-totp">Two-factor authentication (TOTP)</a></li>
+			<li class="level-3"><a href="#a-result-instead-of-an-exception">A result instead of an exception</a></li>
 			<li class="level-3"><a href="#enrolling">Enrolling</a></li>
 			<li class="level-3"><a href="#enrolling-again-a-new-phone-say">Enrolling again (a new phone, say)</a></li>
 			<li class="level-3"><a href="#the-secret-is-stored-encrypted">The secret is stored encrypted</a></li>
 			<li class="level-3"><a href="#recovery-codes">Recovery codes</a></li>
 			<li class="level-3"><a href="#against-brute-force">Against brute force</a></li>
 			<li class="level-3"><a href="#turning-it-off">Turning it off</a></li>
+			<li class="level-3"><a href="#when-an-administrator-removes-someone-elses">When an administrator removes someone else's</a></li>
+			<li class="level-3"><a href="#showing-who-has-it-on-in-a-list">Showing who has it on in a list</a></li>
 			<li class="level-3"><a href="#more-than-one-kind-of-login-2">More than one kind of login</a></li>
 			<li class="level-3"><a href="#what-it-is-and-what-it-is-not">What it is, and what it is not</a></li>
 			<li class="level-2"><a href="#api-tokens-authorization-bearer">API tokens (Authorization: Bearer)</a></li>

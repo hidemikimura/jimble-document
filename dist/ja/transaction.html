@@ -400,6 +400,49 @@
 <p>巻き戻し専用になった外の <code>commit()</code> は、全部を巻き戻して <code>TransactionException</code>（<code>DB_005</code>）を投げます。
 <strong>中の例外を外で受け止めて続けても、外は確定できません。</strong>
 外を途中まで確定させることもできません（中の <code>checkpoint()</code> は何もしません）。</p>
+<h2 id="読んだ行をロックするforupdate--forshare">読んだ行をロックする（<code>forUpdate</code> / <code>forShare</code>）<a class="anchor" href="#読んだ行をロックするforupdate--forshare">#</a></h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>同じ行への相手の <code>forShare</code></th>
+<th>相手の <code>forUpdate</code>・<code>UPDATE</code>・<code>DELETE</code></th>
+<th>使う場面</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>forUpdate()</code></td>
+<td>待たせる</td>
+<td>待たせる</td>
+<td><strong>読んだ行を、このあと自分で更新する</strong></td>
+</tr>
+<tr>
+<td><code>forShare()</code>（3.3.0）</td>
+<td><strong>待たせない</strong></td>
+<td>待たせる</td>
+<td>読んだ行が、確定するまで変わらない・消えないことだけを確かめる</td>
+</tr>
+</tbody>
+</table>
+<pre class="code"><code class="lang-java">db.transaction(tx -&gt; {
+	<span class="h-c">// 店が閉じられないことを確かめて、注文を入れる。同じ店の注文どうしは待ち合わない</span>
+	db.select(SQL.select().from(Shop.instance()).where(Shop.id.eq(shopId), Shop.open.eq(<span class="h-k">true</span>)).forShare())
+		.orElseThrow(() -&gt; <span class="h-k">new</span> HttpException(<span class="h-n">409</span>, <span class="h-s">"この店は受け付けていません"</span>));
+	db.insert(...);
+});
+</code></pre>
+<p>どちらも、待たずに失敗する <code>〜NoWait()</code>（<code>SqlExecuteException</code>）と、取れない行を飛ばす <code>〜SkipLocked()</code> があります。</p>
+<div class="callout callout-trap"><p class="callout-title">落とし穴</p>
+<p><strong>読んだ行を更新するなら、<code>forShare</code> ではなく <code>forUpdate</code> を使います。</strong>
+共有ロックは 2 つのトランザクションが同時に持てます。両方が同じ行を <code>UPDATE</code> すると、互いに相手の共有ロックが外れるのを待って<strong>デッドロック</strong>になり、片方が失敗します。</p>
+</div>
+<ul>
+<li>**トランザクションの中で使います。**外でも例外にはなりませんが、ロックは文の終わりで外れ、何も守りません（<code>forUpdate</code> も同じです）</li>
+<li><code>selectCached</code> / <code>selectListCached</code> は、トランザクションの中ならキャッシュを使わず DB で引いてロックを取ります。<strong>外ではキャッシュから返ることがあり、ロックは取りません</strong>（<code>forUpdate</code> も同じです）</li>
+<li><code>forUpdate</code> 系と <code>forShare</code> 系、待ち方の違う <code>forShare</code> 系は、同時に指定すると <code>SqlBuildException</code> です</li>
+<li>MySQL / MariaDB には <code>LOCK IN SHARE MODE</code>（<code>FOR SHARE</code> と同じ意味）で書きます。MariaDB に <code>FOR SHARE</code> が無いためです。<code>〜NoWait</code> / <code>〜SkipLocked</code> は、製品ごとの実行コメント（<code>/*!80000 ... */ /*M! ... */</code>）で書き分けます</li>
+</ul>
 <h2 id="db-の行でロックするdblock">DB の行でロックする（<code>DBLock</code>）<a class="anchor" href="#db-の行でロックするdblock">#</a></h2>
 <p>Redis が無い場所では、<code>DBLock</code> で「同じキーの処理を1つずつ」にできます。</p>
 <pre class="code"><code class="lang-java">DBLock.create(db, <span class="h-s">"daily"</span>);            <span class="h-c">// キーの行を作る（あれば何もしない）。先に1回</span>
@@ -525,6 +568,7 @@ PostFeedHandler.notifyNewPost(title);        <span class="h-c">// ← 外へ出�
 			<li class="level-3"><a href="#失敗を見て別の道で書き直したいとき">失敗を見て、別の道で書き直したいとき</a></li>
 			<li class="level-2"><a href="#中身が検査例外を投げたら">中身が検査例外を投げたら</a></li>
 			<li class="level-2"><a href="#入れ子合流">入れ子（合流）</a></li>
+			<li class="level-2"><a href="#読んだ行をロックするforupdate--forshare">読んだ行をロックする（forUpdate / forShare）</a></li>
 			<li class="level-2"><a href="#db-の行でロックするdblock">DB の行でロックする（DBLock）</a></li>
 			<li class="level-2"><a href="#外へ出すものとdb-に積むもの">外へ出すものと、DB に積むもの</a></li>
 			<li class="level-2"><a href="#畳み忘れ">畳み忘れ</a></li>

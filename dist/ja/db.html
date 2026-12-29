@@ -382,6 +382,10 @@ PostgreSQL のつもりで書いたアプリに<strong>バッククォートの 
 <td>書けない。PostgreSQL にヒントは無く、黙って外すと遅いことに気づけないので断ります</td>
 </tr>
 <tr>
+<td><code>optimizerHint</code>（オプティマイザヒント。3.3.0）</td>
+<td>書けない。インデックスのヒントと同じ理由で断ります。実行時間を抑えるなら <code>statement_timeout</code></td>
+</tr>
+<tr>
 <td><code>Dsl.match(...)</code>（全文検索）</td>
 <td>書けない。<code>to_tsvector</code> は語彙の分割もスコアも別物なので、黙って置き換えません</td>
 </tr>
@@ -399,7 +403,7 @@ PostgreSQL のつもりで書いたアプリに<strong>バッククォートの 
 <code>TRUNCATE</code> / <code>TRUNC</code> など）。<code>Dsl.concat(...)</code> は PostgreSQL では <code>||</code> になります
 （PostgreSQL の <code>concat()</code> は NULL を空文字として飲み込むので、
 名前だけ置き換えると MySQL と結果が変わります）。</p>
-<p>どうしてもその製品の書き方を使いたいときは <code>Dsl.freeSql(...)</code> で逃げられます。</p>
+<p>どうしてもその製品の書き方を使いたいときは <code>new FreeSQL(...)</code> で逃げられます。</p>
 <h3 id="気をつけること">気をつけること<a class="anchor" href="#気をつけること">#</a></h3>
 <ul>
 <li>**空間関数の座標の順が違います。**MySQL 8 の SRID 4326 は緯度・経度、

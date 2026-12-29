@@ -395,6 +395,7 @@ Data messages = ValidationMessages.toMessages(errors);</code></pre>
 context.response().json(<span class="h-s">"posts"</span>, list);            <span class="h-c">// JSON</span>
 context.response().view(<span class="h-s">"blog/posts.jte"</span>);         <span class="h-c">// テンプレート</span>
 context.response().redirect(<span class="h-s">"/"</span>);                  <span class="h-c">// 302</span>
+context.response().redirect(<span class="h-s">"/new"</span>, <span class="h-n">301</span>);          <span class="h-c">// 番号を選ぶ（301・302・303・307・308）</span>
 context.response().download(file, <span class="h-s">"報告書.xlsx"</span>);  <span class="h-c">// ダウンロード</span>
 context.response().code(<span class="h-n">201</span>).send();               <span class="h-c">// 本文なし</span>
 </code></pre>
@@ -415,8 +416,46 @@ context.response().code(<span class="h-n">201</span>).send();               <spa
 <p><strong><code>redirect()</code> の飛び先が、いま処理しているリクエストと同じ URL なら <code>RedirectLoopException</code> が投げられます</strong>（500）。
 そのまま返すとブラウザが同じ URL を取りに来て、同じ処理が同じ飛び先を返す——止まりません。
 例外は他と同じく <code>error(...)</code> に渡るので、画面へ飛ばすか JSON を返すかはそちらで決めます。
-見るのは GET / HEAD のときだけで、<code>POST /login</code> から <code>/login</code> へ戻す（PRG）は止めません。
+302 では GET / HEAD のときだけ見るので、<code>POST /login</code> から <code>/login</code> へ戻す（PRG）は止めません（307 / 308 は下の節）。
 見つけられるのは自分自身へ戻る1段だけで、<code>/a → /b → /a</code> のように別のリクエストをまたぐものは分かりません。</p>
+<h3 id="リダイレクトの状態コードを選ぶ">リダイレクトの状態コードを選ぶ<a class="anchor" href="#リダイレクトの状態コードを選ぶ">#</a></h3>
+<p><code>redirect(url)</code> は 302 です。ほかの番号にするなら <code>redirect(url, code)</code> を使います。
+受けるのは 301・302・303・307・308 だけで、ほかは <code>IllegalArgumentException</code> です。</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>POST が GET に変わりうる</th>
+<th>メソッドと本文を保つ</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>一時的</td>
+<td>302（303 は必ず GET）</td>
+<td>307</td>
+</tr>
+<tr>
+<td>恒久的（URL が変わった）</td>
+<td>301</td>
+<td>308</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>301 / 308 にも、ほかの応答と同じく既定で <code>Cache-Control: no-store</code> が付きます。</strong>
+そのままではブラウザは転送を覚えず、毎回サーバーに来ます。覚えさせたいときだけ、先に決めてください。
+**長く覚えたブラウザの転送先は、サーバーからは直せません。**はじめは短くするか、<code>no-cache</code>（毎回確かめる）にします</li>
+</ul>
+<pre class="code"><code class="lang-java">context.response()
+	.setResponseHeader(<span class="h-s">"Cache-Control"</span>, <span class="h-s">"public, max-age=3600"</span>)
+	.redirect(<span class="h-s">"/new"</span>, <span class="h-n">301</span>);
+</code></pre>
+<ul>
+<li>自分自身への転送は、どの番号でも <code>RedirectLoopException</code> です。
+<strong>307 / 308 は POST も POST のまま戻ってくる</strong>ので、GET / HEAD 以外でも止めます（<code>POST /login</code> から <code>/login</code> へ戻すなら 302 か 303）</li>
+<li>番号は <code>redirect(...)</code> で決まります。あとから <code>code(...)</code> を呼んでも変わりません</li>
+</ul>
 <h2 id="大きいものを流す">大きいものを流す<a class="anchor" href="#大きいものを流す">#</a></h2>
 <p>全部をメモリに載せたくないときは <code>outputStream()</code> を直接使います。</p>
 <pre class="code"><code class="lang-java">context.response().setResponseHeader(<span class="h-s">"Content-Type"</span>, <span class="h-s">"text/csv; charset=UTF-8"</span>);
@@ -464,6 +503,7 @@ context.response().code(upstream.statusCode()).send(upstream.body(), <span class
 			<li class="level-2"><a href="#入れ子のパラメータ">入れ子のパラメータ</a></li>
 			<li class="level-2"><a href="#検証する">検証する</a></li>
 			<li class="level-2"><a href="#返す">返す</a></li>
+			<li class="level-3"><a href="#リダイレクトの状態コードを選ぶ">リダイレクトの状態コードを選ぶ</a></li>
 			<li class="level-2"><a href="#大きいものを流す">大きいものを流す</a></li>
 			<li class="level-2"><a href="#二重送信">二重送信</a></li>
 		</ul>

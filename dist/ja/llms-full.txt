@@ -792,6 +792,7 @@ context.response().send("text");                   // text/plain
 context.response().json("posts", list);            // JSON
 context.response().view("blog/posts.jte");         // テンプレート
 context.response().redirect("/");                  // 302
+context.response().redirect("/new", 301);          // 番号を選ぶ（301・302・303・307・308）
 context.response().download(file, "報告書.xlsx");  // ダウンロード
 context.response().code(201).send();               // 本文なし
 ```
@@ -820,8 +821,32 @@ get("/posts", context -> context.response().json("posts", BlogApp.listPosts()));
 **`redirect()` の飛び先が、いま処理しているリクエストと同じ URL なら `RedirectLoopException` が投げられます**（500）。
 そのまま返すとブラウザが同じ URL を取りに来て、同じ処理が同じ飛び先を返す——止まりません。
 例外は他と同じく `error(...)` に渡るので、画面へ飛ばすか JSON を返すかはそちらで決めます。
-見るのは GET / HEAD のときだけで、`POST /login` から `/login` へ戻す（PRG）は止めません。
+302 では GET / HEAD のときだけ見るので、`POST /login` から `/login` へ戻す（PRG）は止めません（307 / 308 は下の節）。
 見つけられるのは自分自身へ戻る1段だけで、`/a → /b → /a` のように別のリクエストをまたぐものは分かりません。
+
+### リダイレクトの状態コードを選ぶ
+
+`redirect(url)` は 302 です。ほかの番号にするなら `redirect(url, code)` を使います。
+受けるのは 301・302・303・307・308 だけで、ほかは `IllegalArgumentException` です。
+
+| | POST が GET に変わりうる | メソッドと本文を保つ |
+| --- | --- | --- |
+| 一時的 | 302（303 は必ず GET） | 307 |
+| 恒久的（URL が変わった） | 301 | 308 |
+
+- **301 / 308 にも、ほかの応答と同じく既定で `Cache-Control: no-store` が付きます。**
+  そのままではブラウザは転送を覚えず、毎回サーバーに来ます。覚えさせたいときだけ、先に決めてください。
+  **長く覚えたブラウザの転送先は、サーバーからは直せません。**はじめは短くするか、`no-cache`（毎回確かめる）にします
+
+```java
+context.response()
+	.setResponseHeader("Cache-Control", "public, max-age=3600")
+	.redirect("/new", 301);
+```
+
+- 自分自身への転送は、どの番号でも `RedirectLoopException` です。
+  **307 / 308 は POST も POST のまま戻ってくる**ので、GET / HEAD 以外でも止めます（`POST /login` から `/login` へ戻すなら 302 か 303）
+- 番号は `redirect(...)` で決まります。あとから `code(...)` を呼んでも変わりません
 
 ## 大きいものを流す
 
@@ -1985,12 +2010,38 @@ install(() -> SpaHandler.mount("/app", "test-spa"));
 `/app/...` に来たとき、こう探します。
 
 1. 実ファイルがあれば**それを返す**（`AssetHandler` と同じヘッダ）
-2. 無ければ、そのパスから上へ順に `index.html` を探す
+2. 無ければ、そのパスから上へ順に `index.html` を探す（`notFoundUnder` で指定した場所の下なら、探さずに 404）
 3. 最後にベース直下の `index.html`
 4. それも無ければ 404
 
 **通常のルートと共存します。**`/api/items` を先に書いてあれば SPA には食われません。
 ツリーの優先順（固定セグメント &gt; パスパラメータ &gt; ワイルドカード）がそのまま効きます。
+
+### CDN の後ろに置くときは、ビルドした JS・CSS の場所を指定する
+
+```java
+install(() -> SpaHandler.mount("/app", "test-spa", spa -> spa
+	.notFoundUnder("/assets/", "/img/")          // /app/assets/... と /app/img/...
+));
+```
+
+指定した場所の下にファイルが無ければ、index.html ではなく **404（`Cache-Control: no-store`）** を返します。
+
+**指定しないと、無い JS の URL にも index.html が 200 で返ります。**
+新旧の版が同時に動くリリースの間に、新しい index.html を受け取ったブラウザが `/app/assets/index-<新しいハッシュ>.js` を取りに来て、
+それが古いサーバーに届くと、ファイルが無いので HTML が返ります。
+CDN がその HTML を JS の URL に置くと、**新しい版がそろったあとも、CDN から消えるまで画面が開きません。**
+
+- **場所は SPA の入口からの相対です。**`/app` に置いた SPA の `/app/assets/...` なら `"/assets/"` と書きます
+  （下の `route(...)` は入口も含めたパスなので、書き方が違います。`"/app/assets/"` と書くと効かないので、起動時に WARN が出ます）
+- 前後の `/` は有っても無くても同じです。その場所自身（`/app/assets`）も 404 になります。`/app/assets-list` は当たりません
+- ファイルがあれば、これまでと同じ応答です。`route(...)` の書き換えより先に判定します
+- 空や `"/"`、`..`・`*`・`%` を含む場所は、起動時に `IllegalArgumentException` になります
+- 拡張子では判定しません。`/users/a.b` のような画面のパスまで 404 になるためです。**指定しなければ、これまでどおり index.html を返します**
+
+> [!NOTE]
+> 防ぐのは「CDN に HTML が残る」ことです。古いサーバーに届いた 1 回は 404 になります。
+> それも無くすなら、JS・CSS を先に全部のサーバー（か CDN の置き場）へ配ってから、index.html を切り替えてください。
 
 ### パスごとに index.html を書き換える
 
@@ -2616,6 +2667,80 @@ RateLimit.perIp(60, Duration.ofMinutes(1))
 
 **`before` より前で止めます。**認証や DB を触らせないためです。
 
+## 返すものを自分で決める
+
+**`RateLimits.tryConsume` は数えるだけで、応答には触りません**（3.3.0 から）。ヘッダも 429 も付かないので、
+自前の画面を出す・一部だけ省く・204 で黙って捨てる、を呼ぶ側で決められます。
+残りの回数を利用者に見せたくないときにも使えます。
+
+超えたら画面を出す：
+
+```java
+static final RateLimit SEARCH = RateLimit.of(
+	context -> "search:" + context.request().proxyAddress(), 30, Duration.ofMinutes(1));
+
+get("/search", context -> {
+
+	RateLimitResult result = RateLimits.tryConsume(context, SEARCH);
+
+	if (!result.allowed()) {
+		context.response()
+			.setResponseHeader(RateLimits.HEADER_RETRY_AFTER, String.valueOf(result.retryAfterSeconds()))
+			.code(RateLimits.STATUS_CODE)
+			.view("error/busy.jte");
+		return;
+	}
+
+	context.response().view("search.jte");
+
+});
+```
+
+重い一部分だけを省き、残りは 200 で返す：
+
+```java
+static final RateLimit RECOMMEND = RateLimit.of(
+	context -> "recommend:" + context.request().proxyAddress(), 10, Duration.ofMinutes(1));
+
+get("/api/items/{id}", context -> {
+
+	context.response().json("item", findItem(context));
+
+	if (RateLimits.tryConsume(context, RECOMMEND).allowed()) {
+		context.response().json("recommends", findRecommends(context));   // 重い
+	}
+
+});
+```
+
+| `RateLimitResult` | |
+| --- | --- |
+| `allowed()` | 通してよいか |
+| `remaining()` | あと何回通せるか（数えなかったときは上限） |
+| `retryAfterSeconds()` | 待つ秒数。`Retry-After` にそのまま書けます（切り上げ。止めたなら最低 1、通したなら 0） |
+| `counted()` | 数えたか |
+
+**数えなかったときは許可を返します**（`counted()` が `false`）。設定でオフ・`exclude` に当たった・鍵が空・置き場が使えない（ログに出ます）のどれかです。
+
+> [!TRAP]
+> **同じ宣言をルートに載せたまま `tryConsume` を呼ぶと、1つのリクエストで2回数えます。**どちらか片方にしてください。
+> また、数える単位・回数・時間が同じなら、**別のつもりの宣言とも枠を分け合います**。上の例のように、単位の頭に用途（`search:`）を付けて分けます。
+>
+> 頭に用途を付けた鍵は空になりません。**ID が無いときに `"mail:null"` を渡すと、ID の無い人どうしが1つの枠を分け合います。**数えたくないなら、鍵に `null` か空文字を渡してください。
+
+`WebContext` の無いところ（MQ・バッチ）では、鍵を直に渡します。
+
+```java
+RateLimitResult result = RateLimits.tryConsume("mail:" + userId, 10, Duration.ofHours(1));
+```
+
+バッチや MQ を Web と別のプロセスで動かしているなら、置き場は `redis` か `db` にします（`memory` はプロセスごとに数えます）。
+`RateLimits` は `jimble-web` にあります。`jimble-batch` と `jimble-mq` は `jimble-web` を連れてこないので、別のプロジェクトなら依存に足してください。
+
+> [!NOTE]
+> 置き場が `db` のときは、呼ぶ側とは**別の接続**で数えて、その場で確定します。呼ぶ側のトランザクションが巻き戻っても、数えた1回は戻りません。
+> トランザクションの中で呼ぶと、その間は接続を2本使うので、始める前に呼んでください。
+
 ## 置き場
 
 ```conf
@@ -3193,6 +3318,30 @@ context.response().redirect(Mfa.isPending(context) ? "/login/code" : "/");
 > つまり **`/login/code` には `Auth.PUBLIC` が要ります**（まだログインしていない人が通る道なので）。
 > `Auth.NO_SESSION` は付けないでください——途中の人はセッションに預けてあります。
 
+### 例外ではなく結果で受ける
+
+`complete` は、試しすぎなら **429**、途中の人がいない・猶予を過ぎたなら **401** の `HttpException` を投げます。
+例外にしたくなければ `Mfa.tryComplete` を使います（3.3.0 から）。
+
+```java
+MfaResult result = Mfa.tryComplete(context, request.getString("code"));
+
+switch (result.status()) {
+	case OK          -> context.response().redirect("/");              // 中で Auth.login まで済んでいる
+	case WRONG       -> showError(context, "コードが違います");
+	case LOCKED      -> showError(context, "%d 秒待ってからやり直してください".formatted(result.waitSeconds()));
+	case NOT_PENDING -> context.response().redirect("/login");         // はじめからやり直し
+}
+```
+
+ログインの途中でないところ（大事な操作の前の確かめ直しなど）で使う `Mfa.verify(userId, code)` にも、
+同じ形の `Mfa.check(userId, code)` があります。返るのは `OK` / `WRONG` / `LOCKED` です。
+
+- **違うのは伝え方だけです。**総当たりの数え（`verify` と `check` で1つ）も、同じコードを二度通さないことも、
+  回復コードが一度だけなことも変わりません
+- `LOCKED` のときは**コードを見ていません**。正しいコードでも、待ち時間が明けるまでは通りません
+- 設定の間違い（`auth.mfa.enabled = false` など）と DB の失敗は、これまでどおり例外です
+
 ### 登録
 
 ```java
@@ -3267,7 +3416,7 @@ TOTP の秘密鍵は、パスワードのハッシュとは違います。
 | | |
 | --- | --- |
 | 待たせる | `Lockout` と同じ仕掛けです（鍵は `mfa:<利用者 ID>`）。**6桁は 100 万通りしかないので、抑えないと1日で当たります** |
-| 待たせ方 | 3回までは待たせず、そのあと 1 → 2 → 4 … 秒。上限 300 秒。超えたら **429** |
+| 待たせ方 | 3回までは待たせず、そのあと 1 → 2 → 4 … 秒。上限 300 秒。待っている間は **429**（`check` / `tryComplete` なら `LOCKED`） |
 | 窓 | 前後1つ（`auth.mfa.window`）。**広げるほど当たりも増えます**——10 にすると当たりが 21 通りぶんになります |
 | 使い回し | **一度通ったコードは、その窓が終わるまで通りません。**同じコードを覗き見て入れ直す手を止めます |
 | 猶予 | パスワードが通ってからコードまで 300 秒（`auth.mfa.pending`）。過ぎたら**はじめからやり直し**です |
@@ -3282,6 +3431,41 @@ post("/mfa/disable", Mfa2::disable).attribute(Auth.FULL_AUTH, true);
 > **`Mfa.disable` を呼ぶ前に、本人であることを確かめてください。**
 > ここが緩いと、**Cookie を盗んだ側が2要素を外せます**——入れた意味がなくなります。
 > `attribute(Auth.FULL_AUTH, true)` を付けて、**いまパスワードを入れた人だけ**にしてください。
+
+### 管理者がほかの人の設定を外すとき
+
+`Mfa.disable` は、その時点の設定を無条件に消します。管理者が「外す」を確定してから消えるまでの間に
+本人が設定し直すと、**新しい設定まで消えます**。確かめた設定だけを外すなら、目印を取っておいて渡します（3.3.0 から）。
+
+```java
+// 確かめる画面：目印を hidden などに入れておく
+Optional<String> id = Mfa.enrollmentId(userId);   // 有効な設定が無ければ空
+
+// 外す
+if (!Mfa.disableIf(userId, request.getString("enrollment_id"))) {
+	context.flash().put("message", "設定が変わっています。もう一度確かめてください");
+}
+```
+
+- `false` のときは**何も消しません**（ロックアウトの記録も残します）。もう外れていた・目印が空のときも `false` です
+- 目印は設定し直すたびに変わります。**登録し直しを始めた（`enroll`）だけでも変わります**——
+  外すと控えも消えるので、始まっている登録し直しを黙って捨てないためです。ログインでは変わりません
+- 目印から秘密鍵は割り出せません。比べるほかには使わないでください（形は決めていません）
+- 照らし合わせと削除は1つのトランザクションです。設定と回復コードの片方だけが残ることはありません
+
+### 一覧に「設定しているか」を出すとき
+
+`Mfa.isActive` を1人ずつ呼ぶと、行の数だけ SQL が流れます。まとめて調べます（3.3.0 から）。
+
+```java
+Set<Long> active = Mfa.activeUserIds(userIds);   // 有効な人の ID だけ
+
+boolean on = active.contains(row.getLong("id"));  // Long で比べる（Integer を渡すと必ず false）
+```
+
+- 答えは `isActive` と同じです（登録の途中の人は入りません。`auth.mfa.enabled = false` なら空）
+- SQL は1本です（1000 人を超えたら 1000 人ごとに1本）。空の一覧なら流しません。秘密鍵と回復コードは読みません
+- `null` の要素は飛ばし、重複は1人にまとめます。一覧そのものが `null` なら例外です
 
 ### ログインの種別が複数あるとき
 
@@ -3306,6 +3490,11 @@ Mfa.enroll("operator", staff.id(), staff.email());
 Mfa.activate("operator", staff.id(), code);
 Mfa.disable("operator", staff.id());
 Mfa.remainingRecoveryCodes("operator", staff.id());
+
+// まとめて調べる・結果で受ける・目印が同じときだけ外す
+Mfa.activeUserIds("operator", staffIds);
+Mfa.check("operator", staff.id(), code);
+Mfa.disableIf("operator", staff.id(), enrollmentId);   // Mfa.enrollmentId("operator", staff.id()) で取ったもの
 ```
 
 - **`complete()` に種別を渡す口はありません。**`pending` で預けた種別で確かめます——
@@ -4066,6 +4255,7 @@ SQL.select().from(Post.instance()).where(Post.id.eq(1L));
 | ビルダー | PostgreSQL |
 |---|---|
 | `forceIndex` / `useIndex` / `ignoreIndex`（インデックスのヒント） | 書けない。PostgreSQL にヒントは無く、黙って外すと遅いことに気づけないので断ります |
+| `optimizerHint`（オプティマイザヒント。3.3.0） | 書けない。インデックスのヒントと同じ理由で断ります。実行時間を抑えるなら `statement_timeout` |
 | `Dsl.match(...)`（全文検索） | 書けない。`to_tsvector` は語彙の分割もスコアも別物なので、黙って置き換えません |
 | `Dsl.dateFormat(col, "%Y-%m-%d")` | 書けない。`to_char` は書式の言語が違うので、置き換えると**例外にならずに違う文字列**が返ります。Java 側で整えてください |
 | `Dsl.jsonExtract(col, "$.a[0]")` | 配列・ワイルドカード・引用符つきキーは書けません。`$.a.b` の形だけ |
@@ -4075,7 +4265,7 @@ SQL.select().from(Post.instance()).where(Post.id.eq(1L));
 （PostgreSQL の `concat()` は NULL を空文字として飲み込むので、
 名前だけ置き換えると MySQL と結果が変わります）。
 
-どうしてもその製品の書き方を使いたいときは `Dsl.freeSql(...)` で逃げられます。
+どうしてもその製品の書き方を使いたいときは `new FreeSQL(...)` で逃げられます。
 
 ### 気をつけること
 
@@ -4602,6 +4792,34 @@ OR や括弧は `Dsl.anyOf(...)` / `Dsl.allOf(...)` でまとめます（1.5.0 �
 > **`NULL` との比較は `is_null()` / `is_not_null()` で書きます。**
 > `eq(null)` / `not(null)` は組み立て時に `SqlBuildException` になります。`= NULL` はどの行にも当たらないためです。
 
+## `EXISTS`（相関副問い合わせ）
+
+`Dsl.exists(...)` / `Dsl.notExists(...)` に副問い合わせを渡します（3.3.0 から）。
+
+```java
+// 公開したコメントのある記事
+SQL.select()
+	.from(Post.instance())
+	.where(Dsl.exists(SQL.select(Comment.id)
+		.from(Comment.instance())
+		.where(Comment.post_id.eq(Post.id), Comment.published.eq(true))))
+// WHERE ( EXISTS (SELECT ... FROM comment WHERE (comment.post_id = post.id) AND (comment.published = ?)))
+```
+
+`and` / `or` / `Dsl.anyOf` の中にも、`UPDATE` / `DELETE` の `where` にも書けます。
+
+> [!TRAP]
+> **外の表との結びつき（`Comment.post_id.eq(Post.id)`）は、副問い合わせの `where` に書きます。**
+> 書き忘れると「コメントが 1 件でもあれば全部の記事が当たる」になり、例外も出ません。
+
+> [!TRAP]
+> **`列.exists(...)` は使えません**（組み立てで `SqlBuildException`）。`EXISTS` に左辺は無いからです。
+> 3.2.0 までは `列 EXISTS (...)` という SQL を組み立て、DB で必ず構文エラーになっていました。
+
+> [!NOTE]
+> `not_in(副問い合わせ)` は、副問い合わせの列に `NULL` が 1 つでもあると 0 件になります（SQL の決まりです）。
+> 「1 件も無い」を探すなら `Dsl.notExists(...)` を使ってください。
+
 ## 結合
 
 ```java
@@ -4642,6 +4860,79 @@ SQL.select()
 > ヒントを書くと、データが増えて別の索引のほうが速くなっても、ずっとこちらを使い続けます。使うなら、`EXPLAIN` で効いていることを確かめてください。
 >
 > **PostgreSQL にはヒントが無いので、組み立てたところで `DialectException` になります**（黙って外しません。外すと「MySQL では速いのに PostgreSQL では遅い」が気づかれないまま残ります）。
+
+### オプティマイザヒント（MySQL）
+
+`optimizerHint(...)` は、`SELECT` の直後に `/*+ ... */` を書きます（3.3.0 から）。
+
+```java
+SQL.select()
+	.from(Post.instance())
+	.where(Post.title.like(keyword))
+	.optimizerHint("MAX_EXECUTION_TIME(1000)")      // SELECT /*+ MAX_EXECUTION_TIME(1000) */ ...
+```
+
+`MAX_EXECUTION_TIME(1000)` は、1 秒を超えたら MySQL が打ち切ります（`SqlExecuteException`）。重くなりうる検索の一覧に向きます。
+複数回呼ぶと、呼んだ順に並びます。
+
+> [!TRAP]
+> **利用者の入力を渡さないでください。**文字がそのまま SQL に入ります（`?` では渡せません）。
+> `*/`・`/*`・`?`・制御文字（改行など）を含むもの、空のものは、呼んだところで `SqlBuildException` です。ヒントの中身が正しいかは見ません。
+
+- **綴りの違うヒントや効かないヒントは、MySQL はエラーにせず無視します**（警告だけ）。`EXPLAIN` で確かめてください
+- **MariaDB 11.4 は、ヒントをただのコメントとして読み飛ばします**（`MAX_EXECUTION_TIME` も効きません）。接続先が MariaDB なら `max_statement_time` を使ってください
+- 件数の SQL（`selectListWithRowCount`・`countUpTo`）にも付きます。外側と内側の `SELECT` の両方に書きます（`MAX_EXECUTION_TIME` は外側、索引や結合のヒントは内側でだけ効くためです）
+- `copy()` と `SQL.template` でも残ります。ヒントに値の印（`Dsl.param`）は置けません
+- **PostgreSQL では、組み立てたところで `DialectException`** です（黙って外しません）。実行時間を抑えるなら `statement_timeout` を使ってください
+
+## `FROM` の副問い合わせ（`SQL.sub`）
+
+`SQL.sub(副問い合わせ, "別名")` を `from` や結合に渡します（3.3.0 から）。
+
+```java
+SubQuery hits = SQL.sub(
+	SQL.select(Comment.post_id, Dsl.count().as("n"))
+		.from(Comment.instance())
+		.where(Comment.published.eq(true))
+		.groupBy(Comment.post_id), "hits");
+
+List<Data> rows = db.selectList(SQL.select(Post.title, hits.column("n"))
+	.from(Post.instance())
+	.inner(hits).on(hits.column("post_id").eq(Post.id))
+	.where(hits.column("n").ge(10L)));
+
+rows.getFirst().getData("hits").getLong("n");      // 結果は別名でネストする
+```
+
+- **外側の列は `hits.column("名前")` で指し、`SELECT` 句に自分で並べます。**名前は、中の `SELECT` 句の列の名前か `as(...)` で付けた名前です。
+  `SQL.select()` と列を省いて副問い合わせだけを `from` に置くと `SqlBuildException`、表と結合したときは表の列だけが出ます
+- 中の名前は重ねないでください（結合した 2 つの表の `id` など）。`as(...)` で分けます
+- 別名は英数字と `_` `$` の 64 文字までです。`__` と末尾の `_` は使えません（結果を表の名前で分ける区切りのため）
+- 値は書いた順に入ります。中の `where` / `having` / `limit` の値は、外の `where` の値より先です
+- `selectCached` は、中の表が書き換わったときも消えます。中の `FROM` を `new FreeSQL(...)` で書いて表が分からないときは、キャッシュしません
+- 渡したビルダーは写さずに持ちます。そのあと書き換えないでください
+- `from` の先頭が副問い合わせのビルダーは、`selectKeyset` と `selectListPerformance` では引けません（主キーのある表が先頭に要ります）
+
+## 上限つきの件数（`countUpTo`）
+
+「1000 件以上」が分かれば足りるところで、全件を数えずに済ませます（3.3.0 から）。
+
+```java
+long hits = db.countUpTo(builder, 1001);
+String text = hits > 1000 ? "1000 件以上" : hits + " 件";
+// SELECT COUNT(...) FROM (SELECT 1 ... WHERE ... LIMIT ?) ...
+```
+
+ビルダーの条件・結合・`groupBy`・`having` をそのまま使い、当たる行が上限に届いたら読むのを止めます。ビルダーは書き換えません。
+
+> [!TRAP]
+> **ビルダーの `limit` / `offset` / `paging` / `orderBy` とロック（`forUpdate` など）は見ません。**
+> ページを引くビルダーをそのまま渡して総件数を数えるためです（`selectListWithRowCount` の件数と同じ）。
+> `limit` で絞ったあとの件数が要るなら、`SQL.sub` で包んで `Dsl.count()` を取ります。
+
+- `groupBy` があれば、まとまりの数を数えます。まとめ終わるまでは読むので、早く止まらないことがあります
+- **条件に当たる行が少ないと、上限に届かず最後まで読みます。**索引の無い条件が速くなるわけではありません
+- 上限は 1 以上です（0 以下は `SqlBuildException`）。`SQL.template` で作ったものは渡せません
 
 ## 入れる・直す・消す
 
@@ -5252,6 +5543,33 @@ try {
 **中の例外を外で受け止めて続けても、外は確定できません。**
 外を途中まで確定させることもできません（中の `checkpoint()` は何もしません）。
 
+## 読んだ行をロックする（`forUpdate` / `forShare`）
+
+| | 同じ行への相手の `forShare` | 相手の `forUpdate`・`UPDATE`・`DELETE` | 使う場面 |
+| --- | --- | --- | --- |
+| `forUpdate()` | 待たせる | 待たせる | **読んだ行を、このあと自分で更新する** |
+| `forShare()`（3.3.0） | **待たせない** | 待たせる | 読んだ行が、確定するまで変わらない・消えないことだけを確かめる |
+
+```java
+db.transaction(tx -> {
+	// 店が閉じられないことを確かめて、注文を入れる。同じ店の注文どうしは待ち合わない
+	db.select(SQL.select().from(Shop.instance()).where(Shop.id.eq(shopId), Shop.open.eq(true)).forShare())
+		.orElseThrow(() -> new HttpException(409, "この店は受け付けていません"));
+	db.insert(...);
+});
+```
+
+どちらも、待たずに失敗する `〜NoWait()`（`SqlExecuteException`）と、取れない行を飛ばす `〜SkipLocked()` があります。
+
+> [!TRAP]
+> **読んだ行を更新するなら、`forShare` ではなく `forUpdate` を使います。**
+> 共有ロックは 2 つのトランザクションが同時に持てます。両方が同じ行を `UPDATE` すると、互いに相手の共有ロックが外れるのを待って**デッドロック**になり、片方が失敗します。
+
+- **トランザクションの中で使います。**外でも例外にはなりませんが、ロックは文の終わりで外れ、何も守りません（`forUpdate` も同じです）
+- `selectCached` / `selectListCached` は、トランザクションの中ならキャッシュを使わず DB で引いてロックを取ります。**外ではキャッシュから返ることがあり、ロックは取りません**（`forUpdate` も同じです）
+- `forUpdate` 系と `forShare` 系、待ち方の違う `forShare` 系は、同時に指定すると `SqlBuildException` です
+- MySQL / MariaDB には `LOCK IN SHARE MODE`（`FOR SHARE` と同じ意味）で書きます。MariaDB に `FOR SHARE` が無いためです。`〜NoWait` / `〜SkipLocked` は、製品ごとの実行コメント（`/*!80000 ... */ /*M! ... */`）で書き分けます
+
 ## DB の行でロックする（`DBLock`）
 
 Redis が無い場所では、`DBLock` で「同じキーの処理を1つずつ」にできます。
@@ -5762,6 +6080,15 @@ db.selectListCached(SQL.select().from(Customer.instance()).where(Customer.shop_i
 > **キーの列を SELECT していないとテーブルタグに倒れます。**
 > `SELECT id, name` のように列を絞ると、一意キーの `code` で絞った更新を取りこぼすので、
 > 安全側（そのテーブルの更新で全部消す）にします。`SELECT *` なら起きません。
+
+### 副問い合わせの中の表
+
+`in(副問い合わせ)`・`Dsl.exists(...)` などの**中の表が書き換わったときも消えます**（3.3.0 から。3.2.0 までは消えず、`sql_cache.ttl` が切れるまで古い結果が返っていました）。
+どの行が結果に効いたかは分からないので、その表への更新なら、どの行でも消します。更新の多い表を副問い合わせに置くと、キャッシュはあまり当たりません。
+
+> [!trap]
+> **`new FreeSQL(...)` の文字列の中に書いた表は拾えません。**その表だけを書き換えてもキャッシュは消えず、
+> `sql_cache.ttl` が切れるまで古い結果が返ります。副問い合わせはビルダーで書くか、`selectCached` を使わないでください。
 
 ### トランザクション
 
@@ -8015,7 +8342,7 @@ export PATH="$PWD/jimble-cli/build/install/jimble/bin:$PATH"
 
 ```bash
 $ jimble version
-jimble 3.2.1-SNAPSHOT
+jimble 3.3.1-SNAPSHOT
 ```
 
 毎回書きたくなければ、`~/.zshrc` に上の `export` を足すか、リンクを張ってください。
@@ -8038,7 +8365,7 @@ ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
 ### 手元でビルドした jimble を使うとき
 
 `jimble new` が作る `build.gradle.kts` は、**CLI をビルドした版**を参照します。
-公開していない版（`3.2.1-SNAPSHOT` など）なら、**先にローカルへ publish**してください。
+公開していない版（`3.3.1-SNAPSHOT` など）なら、**先にローカルへ publish**してください。
 
 ```bash
 ./gradlew publishToMavenLocal
@@ -8168,9 +8495,9 @@ jar の `Implementation-Version` を読んでいます。
 ```kotlin
 plugins {
 	application
-	id("io.jimble.jte") version "3.2.0"
-	id("io.jimble.run") version "3.2.0"
-	id("io.jimble.db")  version "3.2.0"
+	id("io.jimble.jte") version "3.3.0"
+	id("io.jimble.run") version "3.3.0"
+	id("io.jimble.db")  version "3.3.0"
 }
 ```
 
@@ -8215,9 +8542,9 @@ rootProject.name = "memo"
 // build.gradle.kts
 plugins {
 	application
-	id("io.jimble.jte") version "3.2.0"   // src/main/jte を使うなら
-	id("io.jimble.run") version "3.2.0"   // ホットリロードを使うなら
-	id("io.jimble.db")  version "3.2.0"   // DB を使うなら
+	id("io.jimble.jte") version "3.3.0"   // src/main/jte を使うなら
+	id("io.jimble.run") version "3.3.0"   // ホットリロードを使うなら
+	id("io.jimble.db")  version "3.3.0"   // DB を使うなら
 }
 
 repositories {
@@ -8233,7 +8560,7 @@ java {
 }
 
 dependencies {
-	implementation("io.jimble:jimble-web:3.2.0")
+	implementation("io.jimble:jimble-web:3.3.0")
 
 	testImplementation(platform("org.junit:junit-bom:5.11.4"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -8267,7 +8594,7 @@ jimbleRun {
 >
 > ```
 > Dependency resolution is looking for a library compatible with JVM runtime version 21,
-> but 'io.jimble:jimble-web:3.2.0' is only compatible with JVM runtime version 25 or newer
+> but 'io.jimble:jimble-web:3.3.0' is only compatible with JVM runtime version 25 or newer
 > ```
 
 ## どれを依存に足すか

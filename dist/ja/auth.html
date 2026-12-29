@@ -848,6 +848,26 @@ context.response().redirect(Mfa.isPending(context) ? <span class="h-s">"/login/c
 <p>つまり <strong><code>/login/code</code> には <code>Auth.PUBLIC</code> が要ります</strong>（まだログインしていない人が通る道なので）。
 <code>Auth.NO_SESSION</code> は付けないでください——途中の人はセッションに預けてあります。</p>
 </div>
+<h3 id="例外ではなく結果で受ける">例外ではなく結果で受ける<a class="anchor" href="#例外ではなく結果で受ける">#</a></h3>
+<p><code>complete</code> は、試しすぎなら <strong>429</strong>、途中の人がいない・猶予を過ぎたなら <strong>401</strong> の <code>HttpException</code> を投げます。
+例外にしたくなければ <code>Mfa.tryComplete</code> を使います（3.3.0 から）。</p>
+<pre class="code"><code class="lang-java">MfaResult result = Mfa.tryComplete(context, request.getString(<span class="h-s">"code"</span>));
+
+<span class="h-k">switch</span> (result.status()) {
+	<span class="h-k">case</span> OK          -&gt; context.response().redirect(<span class="h-s">"/"</span>);              <span class="h-c">// 中で Auth.login まで済んでいる</span>
+	<span class="h-k">case</span> WRONG       -&gt; showError(context, <span class="h-s">"コードが違います"</span>);
+	<span class="h-k">case</span> LOCKED      -&gt; showError(context, <span class="h-s">"%d 秒待ってからやり直してください"</span>.formatted(result.waitSeconds()));
+	<span class="h-k">case</span> NOT_PENDING -&gt; context.response().redirect(<span class="h-s">"/login"</span>);         <span class="h-c">// はじめからやり直し</span>
+}
+</code></pre>
+<p>ログインの途中でないところ（大事な操作の前の確かめ直しなど）で使う <code>Mfa.verify(userId, code)</code> にも、
+同じ形の <code>Mfa.check(userId, code)</code> があります。返るのは <code>OK</code> / <code>WRONG</code> / <code>LOCKED</code> です。</p>
+<ul>
+<li>**違うのは伝え方だけです。**総当たりの数え（<code>verify</code> と <code>check</code> で1つ）も、同じコードを二度通さないことも、
+回復コードが一度だけなことも変わりません</li>
+<li><code>LOCKED</code> のときは<strong>コードを見ていません</strong>。正しいコードでも、待ち時間が明けるまでは通りません</li>
+<li>設定の間違い（<code>auth.mfa.enabled = false</code> など）と DB の失敗は、これまでどおり例外です</li>
+</ul>
 <h3 id="登録">登録<a class="anchor" href="#登録">#</a></h3>
 <pre class="code"><code class="lang-java">Mfa.Enrollment enrollment = Mfa.enroll(staffId, <span class="h-s">"member1@example.com"</span>);
 
@@ -955,7 +975,7 @@ context.response().redirect(Mfa.isPending(context) ? <span class="h-s">"/login/c
 </tr>
 <tr>
 <td>待たせ方</td>
-<td>3回までは待たせず、そのあと 1 → 2 → 4 … 秒。上限 300 秒。超えたら <strong>429</strong></td>
+<td>3回までは待たせず、そのあと 1 → 2 → 4 … 秒。上限 300 秒。待っている間は <strong>429</strong>（<code>check</code> / <code>tryComplete</code> なら <code>LOCKED</code>）</td>
 </tr>
 <tr>
 <td>窓</td>
@@ -979,6 +999,35 @@ context.response().redirect(Mfa.isPending(context) ? <span class="h-s">"/login/c
 ここが緩いと、<strong>Cookie を盗んだ側が2要素を外せます</strong>——入れた意味がなくなります。
 <code>attribute(Auth.FULL_AUTH, true)</code> を付けて、<strong>いまパスワードを入れた人だけ</strong>にしてください。</p>
 </div>
+<h3 id="管理者がほかの人の設定を外すとき">管理者がほかの人の設定を外すとき<a class="anchor" href="#管理者がほかの人の設定を外すとき">#</a></h3>
+<p><code>Mfa.disable</code> は、その時点の設定を無条件に消します。管理者が「外す」を確定してから消えるまでの間に
+本人が設定し直すと、<strong>新しい設定まで消えます</strong>。確かめた設定だけを外すなら、目印を取っておいて渡します（3.3.0 から）。</p>
+<pre class="code"><code class="lang-java"><span class="h-c">// 確かめる画面：目印を hidden などに入れておく</span>
+Optional&lt;String&gt; id = Mfa.enrollmentId(userId);   <span class="h-c">// 有効な設定が無ければ空</span>
+
+<span class="h-c">// 外す</span>
+<span class="h-k">if</span> (!Mfa.disableIf(userId, request.getString(<span class="h-s">"enrollment_id"</span>))) {
+	context.flash().put(<span class="h-s">"message"</span>, <span class="h-s">"設定が変わっています。もう一度確かめてください"</span>);
+}
+</code></pre>
+<ul>
+<li><code>false</code> のときは<strong>何も消しません</strong>（ロックアウトの記録も残します）。もう外れていた・目印が空のときも <code>false</code> です</li>
+<li>目印は設定し直すたびに変わります。<strong>登録し直しを始めた（<code>enroll</code>）だけでも変わります</strong>——
+外すと控えも消えるので、始まっている登録し直しを黙って捨てないためです。ログインでは変わりません</li>
+<li>目印から秘密鍵は割り出せません。比べるほかには使わないでください（形は決めていません）</li>
+<li>照らし合わせと削除は1つのトランザクションです。設定と回復コードの片方だけが残ることはありません</li>
+</ul>
+<h3 id="一覧に設定しているかを出すとき">一覧に「設定しているか」を出すとき<a class="anchor" href="#一覧に設定しているかを出すとき">#</a></h3>
+<p><code>Mfa.isActive</code> を1人ずつ呼ぶと、行の数だけ SQL が流れます。まとめて調べます（3.3.0 から）。</p>
+<pre class="code"><code class="lang-java">Set&lt;Long&gt; active = Mfa.activeUserIds(userIds);   <span class="h-c">// 有効な人の ID だけ</span>
+
+<span class="h-k">boolean</span> on = active.contains(row.getLong(<span class="h-s">"id"</span>));  <span class="h-c">// Long で比べる（Integer を渡すと必ず false）</span>
+</code></pre>
+<ul>
+<li>答えは <code>isActive</code> と同じです（登録の途中の人は入りません。<code>auth.mfa.enabled = false</code> なら空）</li>
+<li>SQL は1本です（1000 人を超えたら 1000 人ごとに1本）。空の一覧なら流しません。秘密鍵と回復コードは読みません</li>
+<li><code>null</code> の要素は飛ばし、重複は1人にまとめます。一覧そのものが <code>null</code> なら例外です</li>
+</ul>
 <h3 id="ログインの種別が複数あるとき-2">ログインの種別が複数あるとき<a class="anchor" href="#ログインの種別が複数あるとき-2">#</a></h3>
 <p>運用者の画面と利用者の管理画面のように、<strong>別々の表から引く ID</strong> があるなら、
 <strong>種別（realm）を渡してください。<strong>渡さないと、<code>staff.id = 1</code> と <code>member.id = 1</code> が
@@ -999,6 +1048,11 @@ Mfa.enroll(<span class="h-s">"operator"</span>, staff.id(), staff.email());
 Mfa.activate(<span class="h-s">"operator"</span>, staff.id(), code);
 Mfa.disable(<span class="h-s">"operator"</span>, staff.id());
 Mfa.remainingRecoveryCodes(<span class="h-s">"operator"</span>, staff.id());
+
+<span class="h-c">// まとめて調べる・結果で受ける・目印が同じときだけ外す</span>
+Mfa.activeUserIds(<span class="h-s">"operator"</span>, staffIds);
+Mfa.check(<span class="h-s">"operator"</span>, staff.id(), code);
+Mfa.disableIf(<span class="h-s">"operator"</span>, staff.id(), enrollmentId);   <span class="h-c">// Mfa.enrollmentId("operator", staff.id()) で取ったもの</span>
 </code></pre>
 <ul>
 <li><strong><code>complete()</code> に種別を渡す口はありません。</strong><code>pending</code> で預けた種別で確かめます——
@@ -1534,12 +1588,15 @@ post(<span class="h-s">"/admin/passkey/login"</span>, c -&gt; {
 			<li class="level-3"><a href="#二要素認証と一緒に使うとき">二要素認証と一緒に使うとき</a></li>
 			<li class="level-3"><a href="#やらないこと">やらないこと</a></li>
 			<li class="level-2"><a href="#二要素認証totp">二要素認証（TOTP）</a></li>
+			<li class="level-3"><a href="#例外ではなく結果で受ける">例外ではなく結果で受ける</a></li>
 			<li class="level-3"><a href="#登録">登録</a></li>
 			<li class="level-3"><a href="#登録し直すとき端末を替えたなど">登録し直すとき（端末を替えたなど）</a></li>
 			<li class="level-3"><a href="#秘密鍵は暗号化して持ちます">秘密鍵は暗号化して持ちます</a></li>
 			<li class="level-3"><a href="#回復コード">回復コード</a></li>
 			<li class="level-3"><a href="#総当たりへの備え">総当たりへの備え</a></li>
 			<li class="level-3"><a href="#やめるとき">やめるとき</a></li>
+			<li class="level-3"><a href="#管理者がほかの人の設定を外すとき">管理者がほかの人の設定を外すとき</a></li>
+			<li class="level-3"><a href="#一覧に設定しているかを出すとき">一覧に「設定しているか」を出すとき</a></li>
 			<li class="level-3"><a href="#ログインの種別が複数あるとき-2">ログインの種別が複数あるとき</a></li>
 			<li class="level-3"><a href="#仕様とやらないこと">仕様と、やらないこと</a></li>
 			<li class="level-2"><a href="#api-のトークンauthorization-bearer">API のトークン（Authorization: Bearer）</a></li>

@@ -280,6 +280,29 @@ SQL.update(User.instance()).setRow(form, User.nickname, User.bio).where(User.id.
 <p><strong><code>NULL</code> との比較は <code>is_null()</code> / <code>is_not_null()</code> で書きます。</strong>
 <code>eq(null)</code> / <code>not(null)</code> は組み立て時に <code>SqlBuildException</code> になります。<code>= NULL</code> はどの行にも当たらないためです。</p>
 </div>
+<h2 id="exists相関副問い合わせ"><code>EXISTS</code>（相関副問い合わせ）<a class="anchor" href="#exists相関副問い合わせ">#</a></h2>
+<p><code>Dsl.exists(...)</code> / <code>Dsl.notExists(...)</code> に副問い合わせを渡します（3.3.0 から）。</p>
+<pre class="code"><code class="lang-java"><span class="h-c">// 公開したコメントのある記事</span>
+SQL.select()
+	.from(Post.instance())
+	.where(Dsl.exists(SQL.select(Comment.id)
+		.from(Comment.instance())
+		.where(Comment.post_id.eq(Post.id), Comment.published.eq(<span class="h-k">true</span>))))
+<span class="h-c">// WHERE ( EXISTS (SELECT ... FROM comment WHERE (comment.post_id = post.id) AND (comment.published = ?)))</span>
+</code></pre>
+<p><code>and</code> / <code>or</code> / <code>Dsl.anyOf</code> の中にも、<code>UPDATE</code> / <code>DELETE</code> の <code>where</code> にも書けます。</p>
+<div class="callout callout-trap"><p class="callout-title">落とし穴</p>
+<p><strong>外の表との結びつき（<code>Comment.post_id.eq(Post.id)</code>）は、副問い合わせの <code>where</code> に書きます。</strong>
+書き忘れると「コメントが 1 件でもあれば全部の記事が当たる」になり、例外も出ません。</p>
+</div>
+<div class="callout callout-trap"><p class="callout-title">落とし穴</p>
+<p><strong><code>列.exists(...)</code> は使えません</strong>（組み立てで <code>SqlBuildException</code>）。<code>EXISTS</code> に左辺は無いからです。
+3.2.0 までは <code>列 EXISTS (...)</code> という SQL を組み立て、DB で必ず構文エラーになっていました。</p>
+</div>
+<div class="callout callout-note"><p class="callout-title">補足</p>
+<p><code>not_in(副問い合わせ)</code> は、副問い合わせの列に <code>NULL</code> が 1 つでもあると 0 件になります（SQL の決まりです）。
+「1 件も無い」を探すなら <code>Dsl.notExists(...)</code> を使ってください。</p>
+</div>
 <h2 id="結合">結合<a class="anchor" href="#結合">#</a></h2>
 <pre class="code"><code class="lang-java">SQL.select()
 	.from(Post.instance())
@@ -326,6 +349,68 @@ SQL.update(User.instance()).setRow(form, User.nickname, User.bio).where(User.id.
 ヒントを書くと、データが増えて別の索引のほうが速くなっても、ずっとこちらを使い続けます。使うなら、<code>EXPLAIN</code> で効いていることを確かめてください。</p>
 <p><strong>PostgreSQL にはヒントが無いので、組み立てたところで <code>DialectException</code> になります</strong>（黙って外しません。外すと「MySQL では速いのに PostgreSQL では遅い」が気づかれないまま残ります）。</p>
 </div>
+<h3 id="オプティマイザヒントmysql">オプティマイザヒント（MySQL）<a class="anchor" href="#オプティマイザヒントmysql">#</a></h3>
+<p><code>optimizerHint(...)</code> は、<code>SELECT</code> の直後に <code>/*+ ... */</code> を書きます（3.3.0 から）。</p>
+<pre class="code"><code class="lang-java">SQL.select()
+	.from(Post.instance())
+	.where(Post.title.like(keyword))
+	.optimizerHint(<span class="h-s">"MAX_EXECUTION_TIME(1000)"</span>)      <span class="h-c">// SELECT /*+ MAX_EXECUTION_TIME(1000) */ ...</span>
+</code></pre>
+<p><code>MAX_EXECUTION_TIME(1000)</code> は、1 秒を超えたら MySQL が打ち切ります（<code>SqlExecuteException</code>）。重くなりうる検索の一覧に向きます。
+複数回呼ぶと、呼んだ順に並びます。</p>
+<div class="callout callout-trap"><p class="callout-title">落とし穴</p>
+<p>**利用者の入力を渡さないでください。**文字がそのまま SQL に入ります（<code>?</code> では渡せません）。
+<code>*/</code>・<code>/*</code>・<code>?</code>・制御文字（改行など）を含むもの、空のものは、呼んだところで <code>SqlBuildException</code> です。ヒントの中身が正しいかは見ません。</p>
+</div>
+<ul>
+<li><strong>綴りの違うヒントや効かないヒントは、MySQL はエラーにせず無視します</strong>（警告だけ）。<code>EXPLAIN</code> で確かめてください</li>
+<li><strong>MariaDB 11.4 は、ヒントをただのコメントとして読み飛ばします</strong>（<code>MAX_EXECUTION_TIME</code> も効きません）。接続先が MariaDB なら <code>max_statement_time</code> を使ってください</li>
+<li>件数の SQL（<code>selectListWithRowCount</code>・<code>countUpTo</code>）にも付きます。外側と内側の <code>SELECT</code> の両方に書きます（<code>MAX_EXECUTION_TIME</code> は外側、索引や結合のヒントは内側でだけ効くためです）</li>
+<li><code>copy()</code> と <code>SQL.template</code> でも残ります。ヒントに値の印（<code>Dsl.param</code>）は置けません</li>
+<li><strong>PostgreSQL では、組み立てたところで <code>DialectException</code></strong> です（黙って外しません）。実行時間を抑えるなら <code>statement_timeout</code> を使ってください</li>
+</ul>
+<h2 id="from-の副問い合わせsqlsub"><code>FROM</code> の副問い合わせ（<code>SQL.sub</code>）<a class="anchor" href="#from-の副問い合わせsqlsub">#</a></h2>
+<p><code>SQL.sub(副問い合わせ, &quot;別名&quot;)</code> を <code>from</code> や結合に渡します（3.3.0 から）。</p>
+<pre class="code"><code class="lang-java">SubQuery hits = SQL.sub(
+	SQL.select(Comment.post_id, Dsl.count().as(<span class="h-s">"n"</span>))
+		.from(Comment.instance())
+		.where(Comment.published.eq(<span class="h-k">true</span>))
+		.groupBy(Comment.post_id), <span class="h-s">"hits"</span>);
+
+List&lt;Data&gt; rows = db.selectList(SQL.select(Post.title, hits.column(<span class="h-s">"n"</span>))
+	.from(Post.instance())
+	.inner(hits).on(hits.column(<span class="h-s">"post_id"</span>).eq(Post.id))
+	.where(hits.column(<span class="h-s">"n"</span>).ge(<span class="h-n">10L</span>)));
+
+rows.getFirst().getData(<span class="h-s">"hits"</span>).getLong(<span class="h-s">"n"</span>);      <span class="h-c">// 結果は別名でネストする</span>
+</code></pre>
+<ul>
+<li>**外側の列は <code>hits.column(&quot;名前&quot;)</code> で指し、<code>SELECT</code> 句に自分で並べます。**名前は、中の <code>SELECT</code> 句の列の名前か <code>as(...)</code> で付けた名前です。
+<code>SQL.select()</code> と列を省いて副問い合わせだけを <code>from</code> に置くと <code>SqlBuildException</code>、表と結合したときは表の列だけが出ます</li>
+<li>中の名前は重ねないでください（結合した 2 つの表の <code>id</code> など）。<code>as(...)</code> で分けます</li>
+<li>別名は英数字と <code>_</code> <code>$</code> の 64 文字までです。<code>__</code> と末尾の <code>_</code> は使えません（結果を表の名前で分ける区切りのため）</li>
+<li>値は書いた順に入ります。中の <code>where</code> / <code>having</code> / <code>limit</code> の値は、外の <code>where</code> の値より先です</li>
+<li><code>selectCached</code> は、中の表が書き換わったときも消えます。中の <code>FROM</code> を <code>new FreeSQL(...)</code> で書いて表が分からないときは、キャッシュしません</li>
+<li>渡したビルダーは写さずに持ちます。そのあと書き換えないでください</li>
+<li><code>from</code> の先頭が副問い合わせのビルダーは、<code>selectKeyset</code> と <code>selectListPerformance</code> では引けません（主キーのある表が先頭に要ります）</li>
+</ul>
+<h2 id="上限つきの件数countupto">上限つきの件数（<code>countUpTo</code>）<a class="anchor" href="#上限つきの件数countupto">#</a></h2>
+<p>「1000 件以上」が分かれば足りるところで、全件を数えずに済ませます（3.3.0 から）。</p>
+<pre class="code"><code class="lang-java"><span class="h-k">long</span> hits = db.countUpTo(builder, <span class="h-n">1001</span>);
+String text = hits &gt; <span class="h-n">1000</span> ? <span class="h-s">"1000 件以上"</span> : hits + <span class="h-s">" 件"</span>;
+<span class="h-c">// SELECT COUNT(...) FROM (SELECT 1 ... WHERE ... LIMIT ?) ...</span>
+</code></pre>
+<p>ビルダーの条件・結合・<code>groupBy</code>・<code>having</code> をそのまま使い、当たる行が上限に届いたら読むのを止めます。ビルダーは書き換えません。</p>
+<div class="callout callout-trap"><p class="callout-title">落とし穴</p>
+<p><strong>ビルダーの <code>limit</code> / <code>offset</code> / <code>paging</code> / <code>orderBy</code> とロック（<code>forUpdate</code> など）は見ません。</strong>
+ページを引くビルダーをそのまま渡して総件数を数えるためです（<code>selectListWithRowCount</code> の件数と同じ）。
+<code>limit</code> で絞ったあとの件数が要るなら、<code>SQL.sub</code> で包んで <code>Dsl.count()</code> を取ります。</p>
+</div>
+<ul>
+<li><code>groupBy</code> があれば、まとまりの数を数えます。まとめ終わるまでは読むので、早く止まらないことがあります</li>
+<li>**条件に当たる行が少ないと、上限に届かず最後まで読みます。**索引の無い条件が速くなるわけではありません</li>
+<li>上限は 1 以上です（0 以下は <code>SqlBuildException</code>）。<code>SQL.template</code> で作ったものは渡せません</li>
+</ul>
 <h2 id="入れる直す消す">入れる・直す・消す<a class="anchor" href="#入れる直す消す">#</a></h2>
 <pre class="code"><code class="lang-java"><span class="h-k">long</span> id = db.insertKey(
 	SQL.insert(Post.instance())
@@ -807,8 +892,12 @@ SQL は成功し、例外も警告も出ないので、<strong>プールが枯�
 		<ul>
 			<li class="level-2"><a href="#引く">引く</a></li>
 			<li class="level-2"><a href="#条件">条件</a></li>
+			<li class="level-2"><a href="#exists相関副問い合わせ">EXISTS（相関副問い合わせ）</a></li>
 			<li class="level-2"><a href="#結合">結合</a></li>
 			<li class="level-3"><a href="#インデックスのヒントmysql">インデックスのヒント（MySQL）</a></li>
+			<li class="level-3"><a href="#オプティマイザヒントmysql">オプティマイザヒント（MySQL）</a></li>
+			<li class="level-2"><a href="#from-の副問い合わせsqlsub">FROM の副問い合わせ（SQL.sub）</a></li>
+			<li class="level-2"><a href="#上限つきの件数countupto">上限つきの件数（countUpTo）</a></li>
 			<li class="level-2"><a href="#入れる直す消す">入れる・直す・消す</a></li>
 			<li class="level-2"><a href="#関数を使う">関数を使う</a></li>
 			<li class="level-3"><a href="#一覧">一覧</a></li>

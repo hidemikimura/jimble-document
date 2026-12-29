@@ -801,6 +801,7 @@ context.response().send("text");                   // text/plain
 context.response().json("posts", list);            // JSON
 context.response().view("blog/posts.jte");         // template
 context.response().redirect("/");                  // 302
+context.response().redirect("/new", 301);          // choose the status (301, 302, 303, 307, 308)
 context.response().download(file, "report.xlsx");  // download
 context.response().code(201).send();               // no body
 ```
@@ -829,9 +830,33 @@ mistake. The body itself is not written to the log.
 `RedirectLoopException` (500) is thrown.** Sent as-is, the browser would fetch the same URL
 again and the same handler would answer with the same target — it never stops. The exception
 goes to `error(...)` like any other, so whether to show a page or return JSON is decided there.
-Only GET / HEAD are checked; sending `POST /login` back to `/login` (PRG) is not stopped.
+With 302 only GET / HEAD are checked; sending `POST /login` back to `/login` (PRG) is not stopped (for 307 / 308, see the section below).
 Only a one-hop loop back to itself is detected — `/a → /b → /a` across separate requests cannot
 be seen from inside one request.
+
+### Choosing the redirect status
+
+`redirect(url)` sends 302. Use `redirect(url, code)` for another status.
+Only 301, 302, 303, 307 and 308 are accepted; anything else is an `IllegalArgumentException`.
+
+| | POST may turn into GET | Method and body are kept |
+| --- | --- | --- |
+| Temporary | 302 (303 is always GET) | 307 |
+| Permanent (the URL has moved) | 301 | 308 |
+
+- **301 / 308 also get the default `Cache-Control: no-store`, like every other response.**
+  As it stands the browser does not remember the redirect and asks the server every time. Set the header first only if you want it remembered.
+  **A target the browser has remembered cannot be corrected from the server**, so start with a short time or `no-cache` (check every time)
+
+```java
+context.response()
+	.setResponseHeader("Cache-Control", "public, max-age=3600")
+	.redirect("/new", 301);
+```
+
+- Redirecting to itself is a `RedirectLoopException` with any status.
+  **307 / 308 bring a POST back as a POST**, so they are stopped for methods other than GET / HEAD too (to send `POST /login` back to `/login`, use 302 or 303)
+- The status is fixed by `redirect(...)`. Calling `code(...)` afterwards does not change it
 
 ## Streaming something large
 
@@ -1996,12 +2021,38 @@ install(() -> SpaHandler.mount("/app", "test-spa"));
 When a request hits `/app/...`, this is how it looks.
 
 1. If a real file exists, **return that** (same headers as `AssetHandler`)
-2. Otherwise walk up from that path looking for `index.html`
+2. Otherwise walk up from that path looking for `index.html` (under a directory named with `notFoundUnder`, stop here with 404)
 3. Finally, the `index.html` directly under the base
 4. If that is missing too, 404
 
 **It coexists with ordinary routes.** Declare `/api/items` and the SPA will not swallow it.
 The tree's precedence (fixed segment &gt; path parameter &gt; wildcard) applies unchanged.
+
+### Behind a CDN, name the directories of your built JS and CSS
+
+```java
+install(() -> SpaHandler.mount("/app", "test-spa", spa -> spa
+	.notFoundUnder("/assets/", "/img/")          // /app/assets/... と /app/img/...
+));
+```
+
+If there is no file under one of those directories, the answer is **404 (`Cache-Control: no-store`)** instead of index.html.
+
+**Without this, a JS URL that does not exist also gets index.html with 200.**
+During a release, while the old and new versions run side by side, a browser that received the new index.html asks for
+`/app/assets/index-<new hash>.js`. If that request reaches an old server, the file is not there and HTML comes back.
+Once the CDN stores that HTML under the JS URL, **the page stays broken until the CDN drops it, even after every server runs the new version.**
+
+- **Directories are relative to where the SPA is mounted.** For `/app/assets/...` of a SPA mounted at `/app`, write `"/assets/"`
+  (`route(...)` below takes the full path including the mount point, so the two are written differently. `"/app/assets/"` would not match, and logs a WARN at startup)
+- Leading and trailing `/` make no difference. The directory itself (`/app/assets`) is a 404 too. `/app/assets-list` does not match
+- If the file exists, the response is the same as before. The check runs before any `route(...)` rewrite
+- An empty string, `"/"`, or a directory containing `..`, `*` or `%` is an `IllegalArgumentException` at startup
+- The extension is not used, because that would turn page paths such as `/users/a.b` into 404s. **If you name nothing, index.html is returned as before**
+
+> [!NOTE]
+> What this prevents is HTML staying in the CDN. The one request that reached an old server is still a 404.
+> To avoid that as well, ship the JS and CSS to every server (or to the CDN's origin storage) first, then switch index.html.
 
 ### Rewriting index.html per path
 
@@ -3113,6 +3164,30 @@ When `complete` returns true it has **already called `Auth.login`** for you.
 > Which means **`/login/code` needs `Auth.PUBLIC`** — it is a path people take before they
 > are logged in. Do not add `Auth.NO_SESSION`: the half-way user lives in the session.
 
+### A result instead of an exception
+
+`complete` throws an `HttpException`: **429** after too many attempts, **401** when nobody is waiting or the grace
+period has passed. If you would rather not deal with exceptions, use `Mfa.tryComplete` (since 3.3.0).
+
+```java
+MfaResult result = Mfa.tryComplete(context, request.getString("code"));
+
+switch (result.status()) {
+	case OK          -> context.response().redirect("/");              // Auth.login has already run inside
+	case WRONG       -> showError(context, "That code is not right");
+	case LOCKED      -> showError(context, "Try again in %d seconds".formatted(result.waitSeconds()));
+	case NOT_PENDING -> context.response().redirect("/login");         // start over
+}
+```
+
+`Mfa.verify(userId, code)`, for use outside the login flow (re-checking before a sensitive action, say), has the
+same counterpart: `Mfa.check(userId, code)`, which returns `OK` / `WRONG` / `LOCKED`.
+
+- **Only the way it is reported differs.** The brute-force count (shared by `verify` and `check`), refusing a code
+  twice, and single-use recovery codes are all the same
+- On `LOCKED` **the code was not looked at**. Even the right code does not pass until the wait is over
+- Misconfiguration (`auth.mfa.enabled = false`, for one) and DB failures still throw
+
 ### Enrolling
 
 ```java
@@ -3187,7 +3262,7 @@ Phones get lost. This is the way back.
 | | |
 | --- | --- |
 | Slowing down | The same `Lockout` machinery (keyed `mfa:<user id>`). **Six digits is a million guesses — unthrottled, a day is enough** |
-| The shape | Three free attempts, then 1 → 2 → 4 … seconds, capped at 300. Over the cap the answer is **429** |
+| The shape | Three free attempts, then 1 → 2 → 4 … seconds, capped at 300. While waiting the answer is **429** (`LOCKED` from `check` / `tryComplete`) |
 | Window | One step either way (`auth.mfa.window`). **Widening it widens the target** — at 10 there are 21 winning codes |
 | Reuse | **A code that worked will not work again in its window.** That stops someone reusing one they watched being typed |
 | Grace | 300 seconds between the password and the code (`auth.mfa.pending`). After that, **start over** |
@@ -3203,6 +3278,44 @@ post("/mfa/disable", Mfa2::disable).attribute(Auth.FULL_AUTH, true);
 > stole the cookie remove the second factor** — which is the whole of it. Put
 > `attribute(Auth.FULL_AUTH, true)` on the route so only someone who **just typed the
 > password** can get there.
+
+### When an administrator removes someone else's
+
+`Mfa.disable` removes whatever is there at that moment. If the user re-enrols between the administrator
+confirming and the removal running, **the new enrolment goes too**. To remove only the enrolment you looked at,
+take its id first and pass it back (since 3.3.0).
+
+```java
+// the confirmation screen: keep the id in a hidden field
+Optional<String> id = Mfa.enrollmentId(userId);   // empty when nothing is active
+
+// remove
+if (!Mfa.disableIf(userId, request.getString("enrollment_id"))) {
+	context.flash().put("message", "The enrolment has changed. Please check again");
+}
+```
+
+- On `false`, **nothing is removed** (the lockout record stays too). It is also `false` when the enrolment is
+  already gone or the id is empty
+- The id changes on every re-enrolment. **Merely starting one (`enroll`) changes it** — removal drops the staged
+  enrolment as well, and this keeps one in progress from being thrown away silently. Signing in does not change it
+- The secret cannot be worked out from the id. Use it for comparison only; its format is not promised
+- The comparison and the removal are one transaction. You never end up with only the enrolment or only the
+  recovery codes
+
+### Showing who has it on in a list
+
+Calling `Mfa.isActive` per person runs one SQL statement per row. Ask for them together (since 3.3.0).
+
+```java
+Set<Long> active = Mfa.activeUserIds(userIds);   // only the ids that are active
+
+boolean on = active.contains(row.getLong("id"));  // compare as Long (an Integer is never contained)
+```
+
+- The answer matches `isActive` (someone mid-enrolment is not included; empty when `auth.mfa.enabled = false`)
+- One SQL statement (one per 1000 people beyond that), and none for an empty list. Secrets and recovery codes are not read
+- `null` elements are skipped and duplicates collapse into one. A `null` list throws
 
 ### More than one kind of login
 
@@ -3227,6 +3340,11 @@ Mfa.enroll("operator", staff.id(), staff.email());
 Mfa.activate("operator", staff.id(), code);
 Mfa.disable("operator", staff.id());
 Mfa.remainingRecoveryCodes("operator", staff.id());
+
+// ask for many, get a result back, remove only if unchanged
+Mfa.activeUserIds("operator", staffIds);
+Mfa.check("operator", staff.id(), code);
+Mfa.disableIf("operator", staff.id(), enrollmentId);   // taken with Mfa.enrollmentId("operator", staff.id())
 ```
 
 - **`complete()` takes no realm.** It checks against the realm given to `pending` — if the
@@ -3644,6 +3762,80 @@ RateLimit.perIp(60, Duration.ofMinutes(1))
 
 **It stops the request before `before` runs.** So it never reaches your authentication
 or your DB.
+
+## Deciding the response yourself
+
+**`RateLimits.tryConsume` only counts; it never touches the response** (since 3.3.0). No headers, no 429,
+so the caller decides: show your own page, leave one part out, or drop the request silently with a 204.
+It also suits the case where you do not want users to see how many attempts are left.
+
+Show a page when the limit is exceeded:
+
+```java
+static final RateLimit SEARCH = RateLimit.of(
+	context -> "search:" + context.request().proxyAddress(), 30, Duration.ofMinutes(1));
+
+get("/search", context -> {
+
+	RateLimitResult result = RateLimits.tryConsume(context, SEARCH);
+
+	if (!result.allowed()) {
+		context.response()
+			.setResponseHeader(RateLimits.HEADER_RETRY_AFTER, String.valueOf(result.retryAfterSeconds()))
+			.code(RateLimits.STATUS_CODE)
+			.view("error/busy.jte");
+		return;
+	}
+
+	context.response().view("search.jte");
+
+});
+```
+
+Leave out only the expensive part and return the rest with a 200:
+
+```java
+static final RateLimit RECOMMEND = RateLimit.of(
+	context -> "recommend:" + context.request().proxyAddress(), 10, Duration.ofMinutes(1));
+
+get("/api/items/{id}", context -> {
+
+	context.response().json("item", findItem(context));
+
+	if (RateLimits.tryConsume(context, RECOMMEND).allowed()) {
+		context.response().json("recommends", findRecommends(context));   // expensive
+	}
+
+});
+```
+
+| `RateLimitResult` | |
+| --- | --- |
+| `allowed()` | Whether to let it through |
+| `remaining()` | How many are left (the limit itself when nothing was counted) |
+| `retryAfterSeconds()` | Seconds to wait, ready for `Retry-After` (rounded up; at least 1 when denied, 0 when allowed) |
+| `counted()` | Whether it was counted |
+
+**When it does not count, it returns "allowed"** (with `counted()` being `false`): rate limiting is off in the configuration, `exclude` matched, the key is empty, or the store is unavailable (which is logged).
+
+> [!TRAP]
+> **Call `tryConsume` with a declaration that is also on the route and one request is counted twice.** Use one or the other.
+> Also, declarations with the same key, limit and duration **share a bucket even if you meant them to be separate**. Prefix the key with its purpose (`search:`), as above.
+>
+> A prefixed key is never empty. **Pass `"mail:null"` when there is no ID and everyone without an ID shares one bucket.** If you do not want those counted, pass `null` or an empty string as the key.
+
+Where there is no `WebContext` (MQ, batch), pass the key directly.
+
+```java
+RateLimitResult result = RateLimits.tryConsume("mail:" + userId, 10, Duration.ofHours(1));
+```
+
+If your batch or MQ worker runs in a separate process from the web server, set the store to `redis` or `db` (`memory` counts per process).
+`RateLimits` lives in `jimble-web`. Neither `jimble-batch` nor `jimble-mq` pulls it in, so add the dependency if the worker is a separate project.
+
+> [!NOTE]
+> With the `db` store, counting uses **a separate connection** and commits right away. If the caller's transaction rolls back, the attempt stays counted.
+> Calling it inside a transaction holds two connections for that time, so call it before you begin one.
 
 ## Where the counters live
 
@@ -4104,6 +4296,7 @@ error.
 | Builder | PostgreSQL |
 |---|---|
 | `forceIndex` / `useIndex` / `ignoreIndex` (index hints) | Not available. PostgreSQL has no hints, and silently dropping them would hide the slowdown, so it refuses |
+| `optimizerHint` (optimizer hints, 3.3.0) | Not available, refused for the same reason as index hints. To cap the running time, use `statement_timeout` |
 | `Dsl.match(...)` (full-text search) | Not available. `to_tsvector` tokenizes differently and scores differently, so we do not silently substitute it |
 | `Dsl.dateFormat(col, "%Y-%m-%d")` | Not available. `to_char` uses a different format language, so substituting it would return **a different string instead of raising**. Format it on the Java side |
 | `Dsl.jsonExtract(col, "$.a[0]")` | Arrays, wildcards and quoted keys are not available. Only the `$.a.b` form |
@@ -4114,7 +4307,7 @@ The other way round, **things that differ only in name we do line up silently**
 NULL as an empty string, so swapping the name alone would change the result
 compared with MySQL).
 
-When you really do want the product's own syntax, `Dsl.freeSql(...)` is the way out.
+When you really do want the product's own syntax, `new FreeSQL(...)` is the way out.
 
 ### Things to watch
 
@@ -4657,6 +4850,34 @@ without parentheses as `a OR b AND c`, that is `a OR (b AND c)`).
 > **Compare with `NULL` using `is_null()` / `is_not_null()`.**
 > `eq(null)` / `not(null)` throw `SqlBuildException` while the SQL is being built, because `= NULL` matches no row.
 
+## `EXISTS` (correlated subqueries)
+
+Pass a subquery to `Dsl.exists(...)` / `Dsl.notExists(...)` (since 3.3.0).
+
+```java
+// Posts that have a published comment
+SQL.select()
+	.from(Post.instance())
+	.where(Dsl.exists(SQL.select(Comment.id)
+		.from(Comment.instance())
+		.where(Comment.post_id.eq(Post.id), Comment.published.eq(true))))
+// WHERE ( EXISTS (SELECT ... FROM comment WHERE (comment.post_id = post.id) AND (comment.published = ?)))
+```
+
+They work inside `and` / `or` / `Dsl.anyOf`, and in the `where` of `UPDATE` / `DELETE`.
+
+> [!TRAP]
+> **Write the link to the outer table (`Comment.post_id.eq(Post.id)`) in the subquery's `where`.**
+> If you forget it, every post matches as soon as there is a single comment, and nothing throws.
+
+> [!TRAP]
+> **`column.exists(...)` is not usable** (`SqlBuildException` while building). `EXISTS` has no left-hand side.
+> Up to 3.2.0 it built `column EXISTS (...)`, which was always a syntax error in the database.
+
+> [!NOTE]
+> `not_in(subquery)` matches nothing when the subquery's column contains even one `NULL` (that is how SQL works).
+> To look for "has none", use `Dsl.notExists(...)`.
+
 ## Joins
 
 ```java
@@ -4697,6 +4918,79 @@ You can list as many names as you like. Anything that does not look like a name 
 > A hint keeps using that index even after the data grows and another index would be faster. If you use one, confirm with `EXPLAIN` that it works.
 >
 > **PostgreSQL has no hints, so building it raises `DialectException`** (it is not silently dropped; dropping it would leave "fast on MySQL, slow on PostgreSQL" unnoticed).
+
+### Optimizer hints (MySQL)
+
+`optimizerHint(...)` writes `/*+ ... */` right after `SELECT` (since 3.3.0).
+
+```java
+SQL.select()
+	.from(Post.instance())
+	.where(Post.title.like(keyword))
+	.optimizerHint("MAX_EXECUTION_TIME(1000)")      // SELECT /*+ MAX_EXECUTION_TIME(1000) */ ...
+```
+
+With `MAX_EXECUTION_TIME(1000)`, MySQL stops the query after one second (`SqlExecuteException`). It suits search lists that can get heavy.
+Call it more than once and the hints line up in the order you called.
+
+> [!TRAP]
+> **Never pass user input.** The text goes into the SQL as is (it cannot be a `?` parameter).
+> Text containing `*/`, `/*`, `?` or control characters (line breaks and so on), or empty text, is a `SqlBuildException` right at the call. Whether the hint itself is correct is not checked.
+
+- **MySQL ignores a misspelled or ineffective hint instead of failing** (a warning only). Confirm with `EXPLAIN`
+- **MariaDB 11.4 skips the hint as a plain comment** (`MAX_EXECUTION_TIME` has no effect either). On MariaDB, use `max_statement_time`
+- It also goes into the count SQL (`selectListWithRowCount`, `countUpTo`), in both the outer and the inner `SELECT` (`MAX_EXECUTION_TIME` only works in the outer one, index and join hints only in the inner one)
+- It survives `copy()` and `SQL.template`. A hint cannot hold a value marker (`Dsl.param`)
+- **On PostgreSQL, building it raises `DialectException`** (it is not silently dropped). To cap the running time, use `statement_timeout`
+
+## Subqueries in `FROM` (`SQL.sub`)
+
+Pass `SQL.sub(subquery, "alias")` to `from` or a join (since 3.3.0).
+
+```java
+SubQuery hits = SQL.sub(
+	SQL.select(Comment.post_id, Dsl.count().as("n"))
+		.from(Comment.instance())
+		.where(Comment.published.eq(true))
+		.groupBy(Comment.post_id), "hits");
+
+List<Data> rows = db.selectList(SQL.select(Post.title, hits.column("n"))
+	.from(Post.instance())
+	.inner(hits).on(hits.column("post_id").eq(Post.id))
+	.where(hits.column("n").ge(10L)));
+
+rows.getFirst().getData("hits").getLong("n");      // the result nests under the alias
+```
+
+- **Refer to its columns with `hits.column("name")`, and list them in the `SELECT` yourself.** The name is the column name in the inner `SELECT`, or the one given with `as(...)`.
+  `SQL.select()` without columns is a `SqlBuildException` when `from` holds only the subquery; joined to a table, only the table's columns come out
+- Do not repeat a name inside (the `id` of two joined tables, for example). Tell them apart with `as(...)`
+- The alias is up to 64 letters, digits, `_` and `$`. `__` and a trailing `_` are not allowed (`__` separates table names in results)
+- Values bind in the order written. Those of the inner `where` / `having` / `limit` come before those of the outer `where`
+- `selectCached` is also cleared when a table inside changes. If the inner `FROM` is written with `new FreeSQL(...)` and its tables are unknown, the result is not cached
+- The builder you pass is kept, not copied. Do not change it afterwards
+- A builder whose `from` starts with a subquery cannot be used with `selectKeyset` or `selectListPerformance` (they need a table with a primary key first)
+
+## Counting up to a limit (`countUpTo`)
+
+Where "1000 or more" is enough, this avoids counting every row (since 3.3.0).
+
+```java
+long hits = db.countUpTo(builder, 1001);
+String text = hits > 1000 ? "1000 or more" : String.valueOf(hits);
+// SELECT COUNT(...) FROM (SELECT 1 ... WHERE ... LIMIT ?) ...
+```
+
+It uses the builder's conditions, joins, `groupBy` and `having` as they are, and stops reading once the limit is reached. The builder is not changed.
+
+> [!TRAP]
+> **The builder's `limit` / `offset` / `paging` / `orderBy` and locks (`forUpdate` and so on) are ignored.**
+> That lets you pass the builder that fetches a page and count the total (same as the count in `selectListWithRowCount`).
+> If you need the count after `limit`, wrap it in `SQL.sub` and take `Dsl.count()`.
+
+- With `groupBy` it counts the groups. It has to read until the grouping is done, so it may not stop early
+- **When few rows match, the limit is never reached and it reads to the end.** It does not make a condition without an index fast
+- The limit is 1 or more (0 or less is a `SqlBuildException`). A `SQL.template` cannot be passed
 
 ## Inserting, updating, deleting
 
@@ -5315,6 +5609,33 @@ A rollback-only outer `commit()` rolls everything back and throws `TransactionEx
 **Catching the inner exception in the outer one and carrying on does not let the outer one commit.**
 Nor can you commit the outer one partway (the inner `checkpoint()` does nothing).
 
+## Locking the rows you read (`forUpdate` / `forShare`)
+
+| | Another `forShare` on the row | Another `forUpdate`, `UPDATE`, `DELETE` | Use it when |
+| --- | --- | --- | --- |
+| `forUpdate()` | Waits | Waits | **You will update the row you read** |
+| `forShare()` (3.3.0) | **Does not wait** | Waits | You only need the row not to change or vanish until you commit |
+
+```java
+db.transaction(tx -> {
+	// Make sure the shop is not closed, then insert the order. Orders for the same shop do not wait for each other
+	db.select(SQL.select().from(Shop.instance()).where(Shop.id.eq(shopId), Shop.open.eq(true)).forShare())
+		.orElseThrow(() -> new HttpException(409, "This shop is not taking orders"));
+	db.insert(...);
+});
+```
+
+Both have a `...NoWait()` that fails instead of waiting (`SqlExecuteException`), and a `...SkipLocked()` that skips rows it cannot lock.
+
+> [!TRAP]
+> **If you will update the row you read, use `forUpdate`, not `forShare`.**
+> Two transactions can hold a shared lock at the same time. If both then `UPDATE` the row, each waits for the other's shared lock, which is a **deadlock**, and one of them fails.
+
+- **Use them inside a transaction.** Outside one nothing throws, but the lock is released at the end of the statement and protects nothing (same for `forUpdate`)
+- Inside a transaction, `selectCached` / `selectListCached` skip the cache, read from the DB and take the lock. **Outside one they may answer from the cache, without a lock** (same for `forUpdate`)
+- Combining a `forUpdate` variant with a `forShare` variant, or two `forShare` variants that wait differently, is a `SqlBuildException`
+- On MySQL / MariaDB it is written as `LOCK IN SHARE MODE` (same meaning as `FOR SHARE`), because MariaDB has no `FOR SHARE`. `...NoWait` / `...SkipLocked` use executable comments per product (`/*!80000 ... */ /*M! ... */`)
+
 ## Locking with a DB row (`DBLock`)
 
 Where there is no Redis, `DBLock` lets you run "one at a time per key".
@@ -5843,6 +6164,15 @@ These are the cases that count as "pinned down".
 > Narrow the columns like `SELECT id, name` and it would miss an update narrowed
 > by the unique key `code`, so it errs on the safe side (any update to that table
 > evicts everything). With `SELECT *` this does not happen.
+
+### Tables inside subqueries
+
+The entry is **also dropped when a table inside `in(subquery)`, `Dsl.exists(...)` and so on is changed** (since 3.3.0; up to 3.2.0 it was not, and the old result was returned until `sql_cache.ttl` ran out).
+There is no telling which rows affected the result, so an update to any row of that table drops it. With a frequently updated table in the subquery, the cache rarely hits.
+
+> [!trap]
+> **Tables written inside the text of `new FreeSQL(...)` are not seen.** Changing only such a table does not drop the entry,
+> and the old result is returned until `sql_cache.ttl` runs out. Write the subquery with the builder, or do not use `selectCached`.
 
 ### Transactions
 
@@ -8240,7 +8570,7 @@ export PATH="$PWD/jimble-cli/build/install/jimble/bin:$PATH"
 
 ```bash
 $ jimble version
-jimble 3.2.1-SNAPSHOT
+jimble 3.3.1-SNAPSHOT
 ```
 
 If you would rather not type that every time, add the `export` above to your
@@ -8264,7 +8594,7 @@ ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
 ### Using a jimble you built yourself
 
 The `build.gradle.kts` that `jimble new` writes points at **the version the CLI
-was built from**. If that version is not published (`3.2.1-SNAPSHOT`, say),
+was built from**. If that version is not published (`3.3.1-SNAPSHOT`, say),
 **publish it locally first**.
 
 ```bash
@@ -8399,9 +8729,9 @@ There are three. **Add only the ones you need.**
 ```kotlin
 plugins {
 	application
-	id("io.jimble.jte") version "3.2.0"
-	id("io.jimble.run") version "3.2.0"
-	id("io.jimble.db")  version "3.2.0"
+	id("io.jimble.jte") version "3.3.0"
+	id("io.jimble.run") version "3.3.0"
+	id("io.jimble.db")  version "3.3.0"
 }
 ```
 
@@ -8448,9 +8778,9 @@ rootProject.name = "memo"
 // build.gradle.kts
 plugins {
 	application
-	id("io.jimble.jte") version "3.2.0"   // if you use src/main/jte
-	id("io.jimble.run") version "3.2.0"   // if you want hot reload
-	id("io.jimble.db")  version "3.2.0"   // if you use a database
+	id("io.jimble.jte") version "3.3.0"   // if you use src/main/jte
+	id("io.jimble.run") version "3.3.0"   // if you want hot reload
+	id("io.jimble.db")  version "3.3.0"   // if you use a database
 }
 
 repositories {
@@ -8466,7 +8796,7 @@ java {
 }
 
 dependencies {
-	implementation("io.jimble:jimble-web:3.2.0")
+	implementation("io.jimble:jimble-web:3.3.0")
 
 	testImplementation(platform("org.junit:junit-bom:5.11.4"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -8500,7 +8830,7 @@ jimbleRun {
 >
 > ```
 > Dependency resolution is looking for a library compatible with JVM runtime version 21,
-> but 'io.jimble:jimble-web:3.2.0' is only compatible with JVM runtime version 25 or newer
+> but 'io.jimble:jimble-web:3.3.0' is only compatible with JVM runtime version 25 or newer
 > ```
 
 ## Which artifact to depend on

@@ -341,12 +341,33 @@ Put a hash in the file name (<code>app.9f3a1c.js</code>), or lower <code>assets.
 <p>When a request hits <code>/app/...</code>, this is how it looks.</p>
 <ol>
 <li>If a real file exists, <strong>return that</strong> (same headers as <code>AssetHandler</code>)</li>
-<li>Otherwise walk up from that path looking for <code>index.html</code></li>
+<li>Otherwise walk up from that path looking for <code>index.html</code> (under a directory named with <code>notFoundUnder</code>, stop here with 404)</li>
 <li>Finally, the <code>index.html</code> directly under the base</li>
 <li>If that is missing too, 404</li>
 </ol>
 <p><strong>It coexists with ordinary routes.</strong> Declare <code>/api/items</code> and the SPA will not swallow it.
 The tree's precedence (fixed segment &gt; path parameter &gt; wildcard) applies unchanged.</p>
+<h3 id="behind-a-cdn-name-the-directories-of-your-built-js-and-css">Behind a CDN, name the directories of your built JS and CSS<a class="anchor" href="#behind-a-cdn-name-the-directories-of-your-built-js-and-css">#</a></h3>
+<pre class="code"><code class="lang-java">install(() -&gt; SpaHandler.mount(<span class="h-s">"/app"</span>, <span class="h-s">"test-spa"</span>, spa -&gt; spa
+	.notFoundUnder(<span class="h-s">"/assets/"</span>, <span class="h-s">"/img/"</span>)          <span class="h-c">// /app/assets/... と /app/img/...</span>
+));</code></pre>
+<p>If there is no file under one of those directories, the answer is <strong>404 (<code>Cache-Control: no-store</code>)</strong> instead of index.html.</p>
+<p><strong>Without this, a JS URL that does not exist also gets index.html with 200.</strong>
+During a release, while the old and new versions run side by side, a browser that received the new index.html asks for
+<code>/app/assets/index-&lt;new hash&gt;.js</code>. If that request reaches an old server, the file is not there and HTML comes back.
+Once the CDN stores that HTML under the JS URL, <strong>the page stays broken until the CDN drops it, even after every server runs the new version.</strong></p>
+<ul>
+<li><strong>Directories are relative to where the SPA is mounted.</strong> For <code>/app/assets/...</code> of a SPA mounted at <code>/app</code>, write <code>&quot;/assets/&quot;</code>
+(<code>route(...)</code> below takes the full path including the mount point, so the two are written differently. <code>&quot;/app/assets/&quot;</code> would not match, and logs a WARN at startup)</li>
+<li>Leading and trailing <code>/</code> make no difference. The directory itself (<code>/app/assets</code>) is a 404 too. <code>/app/assets-list</code> does not match</li>
+<li>If the file exists, the response is the same as before. The check runs before any <code>route(...)</code> rewrite</li>
+<li>An empty string, <code>&quot;/&quot;</code>, or a directory containing <code>..</code>, <code>*</code> or <code>%</code> is an <code>IllegalArgumentException</code> at startup</li>
+<li>The extension is not used, because that would turn page paths such as <code>/users/a.b</code> into 404s. <strong>If you name nothing, index.html is returned as before</strong></li>
+</ul>
+<div class="callout callout-note"><p class="callout-title">Note</p>
+<p>What this prevents is HTML staying in the CDN. The one request that reached an old server is still a 404.
+To avoid that as well, ship the JS and CSS to every server (or to the CDN's origin storage) first, then switch index.html.</p>
+</div>
 <h3 id="rewriting-indexhtml-per-path">Rewriting index.html per path<a class="anchor" href="#rewriting-indexhtml-per-path">#</a></h3>
 <p>Use this when you want to swap out <code>&lt;title&gt;</code> or <code>&lt;meta&gt;</code> for crawlers or OGP.</p>
 <pre class="code"><code class="lang-java">install(() -&gt; SpaHandler.mount(<span class="h-s">"/app"</span>, <span class="h-s">"test-spa"</span>, spa -&gt; spa
@@ -502,6 +523,7 @@ and the only way to clear that is <code>Resources.clearCache()</code>. With <cod
 			<li class="level-3"><a href="#conditional-get">Conditional GET</a></li>
 			<li class="level-3"><a href="#what-is-not-there">What is not there</a></li>
 			<li class="level-2"><a href="#spa">SPA</a></li>
+			<li class="level-3"><a href="#behind-a-cdn-name-the-directories-of-your-built-js-and-css">Behind a CDN, name the directories of your built JS and CSS</a></li>
 			<li class="level-3"><a href="#rewriting-indexhtml-per-path">Rewriting index.html per path</a></li>
 			<li class="level-3"><a href="#putting-title-and-ogp-into-the-head-spahead">Putting title and OGP into the head (SpaHead)</a></li>
 			<li class="level-2"><a href="#mpa">MPA</a></li>

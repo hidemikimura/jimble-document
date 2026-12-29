@@ -399,6 +399,49 @@ The original exception is at <code>getCause().getCause()</code>.</p>
 <p>A rollback-only outer <code>commit()</code> rolls everything back and throws <code>TransactionException</code> (<code>DB_005</code>).
 <strong>Catching the inner exception in the outer one and carrying on does not let the outer one commit.</strong>
 Nor can you commit the outer one partway (the inner <code>checkpoint()</code> does nothing).</p>
+<h2 id="locking-the-rows-you-read-forupdate--forshare">Locking the rows you read (<code>forUpdate</code> / <code>forShare</code>)<a class="anchor" href="#locking-the-rows-you-read-forupdate--forshare">#</a></h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Another <code>forShare</code> on the row</th>
+<th>Another <code>forUpdate</code>, <code>UPDATE</code>, <code>DELETE</code></th>
+<th>Use it when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>forUpdate()</code></td>
+<td>Waits</td>
+<td>Waits</td>
+<td><strong>You will update the row you read</strong></td>
+</tr>
+<tr>
+<td><code>forShare()</code> (3.3.0)</td>
+<td><strong>Does not wait</strong></td>
+<td>Waits</td>
+<td>You only need the row not to change or vanish until you commit</td>
+</tr>
+</tbody>
+</table>
+<pre class="code"><code class="lang-java">db.transaction(tx -&gt; {
+	<span class="h-c">// Make sure the shop is not closed, then insert the order. Orders for the same shop do not wait for each other</span>
+	db.select(SQL.select().from(Shop.instance()).where(Shop.id.eq(shopId), Shop.open.eq(<span class="h-k">true</span>)).forShare())
+		.orElseThrow(() -&gt; <span class="h-k">new</span> HttpException(<span class="h-n">409</span>, <span class="h-s">"This shop is not taking orders"</span>));
+	db.insert(...);
+});
+</code></pre>
+<p>Both have a <code>...NoWait()</code> that fails instead of waiting (<code>SqlExecuteException</code>), and a <code>...SkipLocked()</code> that skips rows it cannot lock.</p>
+<div class="callout callout-trap"><p class="callout-title">Trap</p>
+<p><strong>If you will update the row you read, use <code>forUpdate</code>, not <code>forShare</code>.</strong>
+Two transactions can hold a shared lock at the same time. If both then <code>UPDATE</code> the row, each waits for the other's shared lock, which is a <strong>deadlock</strong>, and one of them fails.</p>
+</div>
+<ul>
+<li><strong>Use them inside a transaction.</strong> Outside one nothing throws, but the lock is released at the end of the statement and protects nothing (same for <code>forUpdate</code>)</li>
+<li>Inside a transaction, <code>selectCached</code> / <code>selectListCached</code> skip the cache, read from the DB and take the lock. <strong>Outside one they may answer from the cache, without a lock</strong> (same for <code>forUpdate</code>)</li>
+<li>Combining a <code>forUpdate</code> variant with a <code>forShare</code> variant, or two <code>forShare</code> variants that wait differently, is a <code>SqlBuildException</code></li>
+<li>On MySQL / MariaDB it is written as <code>LOCK IN SHARE MODE</code> (same meaning as <code>FOR SHARE</code>), because MariaDB has no <code>FOR SHARE</code>. <code>...NoWait</code> / <code>...SkipLocked</code> use executable comments per product (<code>/*!80000 ... */ /*M! ... */</code>)</li>
+</ul>
 <h2 id="locking-with-a-db-row-dblock">Locking with a DB row (<code>DBLock</code>)<a class="anchor" href="#locking-with-a-db-row-dblock">#</a></h2>
 <p>Where there is no Redis, <code>DBLock</code> lets you run &quot;one at a time per key&quot;.</p>
 <pre class="code"><code class="lang-java">DBLock.create(db, <span class="h-s">"daily"</span>);            <span class="h-c">// create the key's row (does nothing if it exists). Once, beforehand</span>
@@ -525,6 +568,7 @@ batch the connection stays held until the execution ends.</p>
 			<li class="level-3"><a href="#branching-on-a-failure-and-writing-the-other-path">Branching on a failure and writing the other path</a></li>
 			<li class="level-2"><a href="#when-the-body-throws-a-checked-exception">When the body throws a checked exception</a></li>
 			<li class="level-2"><a href="#nesting-joining">Nesting (joining)</a></li>
+			<li class="level-2"><a href="#locking-the-rows-you-read-forupdate--forshare">Locking the rows you read (forUpdate / forShare)</a></li>
 			<li class="level-2"><a href="#locking-with-a-db-row-dblock">Locking with a DB row (DBLock)</a></li>
 			<li class="level-2"><a href="#what-leaves-the-process-and-what-goes-into-the-db">What leaves the process, and what goes into the DB</a></li>
 			<li class="level-2"><a href="#forgetting-to-close">Forgetting to close</a></li>

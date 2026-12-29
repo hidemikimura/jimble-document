@@ -395,6 +395,7 @@ Pass the page size <strong>on the first call</strong> (<code>paging(50)</code> w
 context.response().json(<span class="h-s">"posts"</span>, list);            <span class="h-c">// JSON</span>
 context.response().view(<span class="h-s">"blog/posts.jte"</span>);         <span class="h-c">// template</span>
 context.response().redirect(<span class="h-s">"/"</span>);                  <span class="h-c">// 302</span>
+context.response().redirect(<span class="h-s">"/new"</span>, <span class="h-n">301</span>);          <span class="h-c">// choose the status (301, 302, 303, 307, 308)</span>
 context.response().download(file, <span class="h-s">"report.xlsx"</span>);  <span class="h-c">// download</span>
 context.response().code(<span class="h-n">201</span>).send();               <span class="h-c">// no body</span>
 </code></pre>
@@ -415,9 +416,47 @@ mistake. The body itself is not written to the log.</p>
 <code>RedirectLoopException</code> (500) is thrown.</strong> Sent as-is, the browser would fetch the same URL
 again and the same handler would answer with the same target — it never stops. The exception
 goes to <code>error(...)</code> like any other, so whether to show a page or return JSON is decided there.
-Only GET / HEAD are checked; sending <code>POST /login</code> back to <code>/login</code> (PRG) is not stopped.
+With 302 only GET / HEAD are checked; sending <code>POST /login</code> back to <code>/login</code> (PRG) is not stopped (for 307 / 308, see the section below).
 Only a one-hop loop back to itself is detected — <code>/a → /b → /a</code> across separate requests cannot
 be seen from inside one request.</p>
+<h3 id="choosing-the-redirect-status">Choosing the redirect status<a class="anchor" href="#choosing-the-redirect-status">#</a></h3>
+<p><code>redirect(url)</code> sends 302. Use <code>redirect(url, code)</code> for another status.
+Only 301, 302, 303, 307 and 308 are accepted; anything else is an <code>IllegalArgumentException</code>.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>POST may turn into GET</th>
+<th>Method and body are kept</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Temporary</td>
+<td>302 (303 is always GET)</td>
+<td>307</td>
+</tr>
+<tr>
+<td>Permanent (the URL has moved)</td>
+<td>301</td>
+<td>308</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>301 / 308 also get the default <code>Cache-Control: no-store</code>, like every other response.</strong>
+As it stands the browser does not remember the redirect and asks the server every time. Set the header first only if you want it remembered.
+<strong>A target the browser has remembered cannot be corrected from the server</strong>, so start with a short time or <code>no-cache</code> (check every time)</li>
+</ul>
+<pre class="code"><code class="lang-java">context.response()
+	.setResponseHeader(<span class="h-s">"Cache-Control"</span>, <span class="h-s">"public, max-age=3600"</span>)
+	.redirect(<span class="h-s">"/new"</span>, <span class="h-n">301</span>);
+</code></pre>
+<ul>
+<li>Redirecting to itself is a <code>RedirectLoopException</code> with any status.
+<strong>307 / 308 bring a POST back as a POST</strong>, so they are stopped for methods other than GET / HEAD too (to send <code>POST /login</code> back to <code>/login</code>, use 302 or 303)</li>
+<li>The status is fixed by <code>redirect(...)</code>. Calling <code>code(...)</code> afterwards does not change it</li>
+</ul>
 <h2 id="streaming-something-large">Streaming something large<a class="anchor" href="#streaming-something-large">#</a></h2>
 <p>When you do not want the whole thing in memory, use <code>outputStream()</code> directly.</p>
 <pre class="code"><code class="lang-java">context.response().setResponseHeader(<span class="h-s">"Content-Type"</span>, <span class="h-s">"text/csv; charset=UTF-8"</span>);
@@ -465,6 +504,7 @@ Inside an <code>after</code> filter or an <code>error</code> handler, check that
 			<li class="level-2"><a href="#nested-parameters">Nested parameters</a></li>
 			<li class="level-2"><a href="#validating">Validating</a></li>
 			<li class="level-2"><a href="#sending-a-response">Sending a response</a></li>
+			<li class="level-3"><a href="#choosing-the-redirect-status">Choosing the redirect status</a></li>
 			<li class="level-2"><a href="#streaming-something-large">Streaming something large</a></li>
 			<li class="level-2"><a href="#sending-twice">Sending twice</a></li>
 		</ul>

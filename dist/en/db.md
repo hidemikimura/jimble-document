@@ -156,6 +156,7 @@ error.
 | Builder | PostgreSQL |
 |---|---|
 | `forceIndex` / `useIndex` / `ignoreIndex` (index hints) | Not available. PostgreSQL has no hints, and silently dropping them would hide the slowdown, so it refuses |
+| `optimizerHint` (optimizer hints, 3.3.0) | Not available, refused for the same reason as index hints. To cap the running time, use `statement_timeout` |
 | `Dsl.match(...)` (full-text search) | Not available. `to_tsvector` tokenizes differently and scores differently, so we do not silently substitute it |
 | `Dsl.dateFormat(col, "%Y-%m-%d")` | Not available. `to_char` uses a different format language, so substituting it would return **a different string instead of raising**. Format it on the Java side |
 | `Dsl.jsonExtract(col, "$.a[0]")` | Arrays, wildcards and quoted keys are not available. Only the `$.a.b` form |
@@ -166,7 +167,7 @@ The other way round, **things that differ only in name we do line up silently**
 NULL as an empty string, so swapping the name alone would change the result
 compared with MySQL).
 
-When you really do want the product's own syntax, `Dsl.freeSql(...)` is the way out.
+When you really do want the product's own syntax, `new FreeSQL(...)` is the way out.
 
 ### Things to watch
 

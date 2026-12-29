@@ -428,6 +428,13 @@ Narrow the columns like <code>SELECT id, name</code> and it would miss an update
 by the unique key <code>code</code>, so it errs on the safe side (any update to that table
 evicts everything). With <code>SELECT *</code> this does not happen.</p>
 </div>
+<h3 id="tables-inside-subqueries">Tables inside subqueries<a class="anchor" href="#tables-inside-subqueries">#</a></h3>
+<p>The entry is <strong>also dropped when a table inside <code>in(subquery)</code>, <code>Dsl.exists(...)</code> and so on is changed</strong> (since 3.3.0; up to 3.2.0 it was not, and the old result was returned until <code>sql_cache.ttl</code> ran out).
+There is no telling which rows affected the result, so an update to any row of that table drops it. With a frequently updated table in the subquery, the cache rarely hits.</p>
+<div class="callout callout-trap"><p class="callout-title">Trap</p>
+<p><strong>Tables written inside the text of <code>new FreeSQL(...)</code> are not seen.</strong> Changing only such a table does not drop the entry,
+and the old result is returned until <code>sql_cache.ttl</code> runs out. Write the subquery with the builder, or do not use <code>selectCached</code>.</p>
+</div>
 <h3 id="transactions">Transactions<a class="anchor" href="#transactions">#</a></h3>
 <p><strong>Inside a transaction it neither reads nor writes.</strong>
 That is so nothing uncommitted ends up in the cache.
@@ -666,6 +673,7 @@ moment you use it.</p>
 			<li class="level-2"><a href="#caching-sql-results">Caching SQL results</a></li>
 			<li class="level-3"><a href="#how-it-decides">How it decides</a></li>
 			<li class="level-3"><a href="#caching-a-listing">Caching a listing</a></li>
+			<li class="level-3"><a href="#tables-inside-subqueries">Tables inside subqueries</a></li>
 			<li class="level-3"><a href="#transactions">Transactions</a></li>
 			<li class="level-3"><a href="#where-it-does-not-work">Where it does not work</a></li>
 			<li class="level-3"><a href="#configuration">Configuration</a></li>
