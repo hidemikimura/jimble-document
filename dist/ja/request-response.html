@@ -270,6 +270,19 @@
 <p><strong>あるのに読めない値</strong>（<code>&quot;abc&quot;</code> を <code>getInt</code> で読むなど）は <code>DataConversionException</code> です（黙って <code>0</code> になりません）。
 **利用者の入力は、先に <a href="./validation">検証</a> を通してください。**通さずに読んで例外になると 500 です。
 既定値を渡す形（<code>getInt(&quot;page&quot;, 1)</code>）は、無い・空欄のときだけ既定値を返します。</p>
+<h3 id="型と読む場所を決めて読む">型と読む場所を決めて読む<a class="anchor" href="#型と読む場所を決めて読む">#</a></h3>
+<p><strong>利用者の入力は、<code>Input</code> で読むと検査と取り出しが1つの定義で済みます</strong>（3.6.0）。書いた口からしか読まず、誤りはまとめて 422 です。</p>
+<pre class="code"><code class="lang-java">post(<span class="h-s">"/items/{id}"</span>, context -&gt; {
+
+	InputValues <span class="h-k">in</span> = Input.of(context.request())
+		.path(ID)       <span class="h-c">// InputField.int64("id").required().min(1L)</span>
+		.json(QTY)      <span class="h-c">// InputField.int32("qty").required().range(1, 9)</span>
+		.validate();    <span class="h-c">// 違反があれば、まとめて 422</span>
+
+	context.response().json(<span class="h-s">"id"</span>, <span class="h-k">in</span>.get(ID)).json(<span class="h-s">"qty"</span>, <span class="h-k">in</span>.get(QTY));
+
+});</code></pre>
+<p>項目の作り方、必須・範囲・一覧、<code>null</code> と空欄と <code>0</code> の区別は <a href="./validation">検証</a> の「型付きの入力」にあります。</p>
 <h3 id="クエリとフォームの値の型">クエリとフォームの値の型<a class="anchor" href="#クエリとフォームの値の型">#</a></h3>
 <p><strong><code>bodyQuery()</code> と <code>bodyForm()</code> の値は、1つでもリストです</strong>（<code>?status=published</code> は <code>[&quot;published&quot;]</code>、<code>?e=</code> は <code>[&quot;&quot;]</code>）。
 キーも送られたまま（<code>a[]</code>・<code>b[0]</code>）で、入れ子に組むのは <code>bodyAll()</code> だけです。
@@ -368,7 +381,7 @@ items[0].price=100
 items[].price=100        末尾に足す
 </code></pre>
 <p><code>[ ]</code> の中が数字なら添字、空なら追加、それ以外なら名前です。
-JSON の本文と混ざったときは、フォームの値が JSON を上書きします。</p>
+JSON の本文と混ざったときは、JSON の値がフォームの値を上書きします。</p>
 <h2 id="検証する">検証する<a class="anchor" href="#検証する">#</a></h2>
 <pre class="code"><code class="lang-java">ValidationRules rules = <span class="h-k">new</span> ValidationRules()
 	.put(Item.name, <span class="h-k">new</span> ValidationRule().empty())
@@ -498,6 +511,7 @@ context.response().code(upstream.statusCode()).send(upstream.body(), <span class
 		<p class="section">このページ</p>
 		<ul>
 			<li class="level-2"><a href="#入力を読む">入力を読む</a></li>
+			<li class="level-3"><a href="#型と読む場所を決めて読む">型と読む場所を決めて読む</a></li>
 			<li class="level-3"><a href="#クエリとフォームの値の型">クエリとフォームの値の型</a></li>
 			<li class="level-2"><a href="#ヘッダと-cookie同じ名前が2つ来たとき">ヘッダと Cookie（同じ名前が2つ来たとき）</a></li>
 			<li class="level-2"><a href="#入れ子のパラメータ">入れ子のパラメータ</a></li>

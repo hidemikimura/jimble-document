@@ -243,7 +243,8 @@
 }
 
 codegen {
-	<span class="h-k">package</span> = <span class="h-s">"db"</span>
+	<span class="h-k">package</span>     = <span class="h-s">"db"</span>
+	exact_types = <span class="h-k">true</span>   <span class="h-c"># decimal を BigDecimal、null を許す数値を Long などに（3.6.0 から。既定 false）</span>
 }
 </code></pre>
 <p><strong>秘密はファイルに書かないでください。</strong> <code>${?ENV_NAME}</code> の形にしておくと、
@@ -330,6 +331,13 @@ db {
 </code></pre>
 <p>書かなければ何もしないので、<strong>手で作ってあるなら要りません。</strong>
 本番では<b>権限を持たない利用者で繋ぐほうが普通</b>なので、開発と CI のためのものです。</p>
+<h3 id="読むだけでつなぐ">読むだけでつなぐ<a class="anchor" href="#読むだけでつなぐ">#</a></h3>
+<p><code>DBUtil.load</code> は、つなぐだけでも、データベース（上の SQL）と管理の表（<code>db_lock</code> など）を作り、登録したマイグレーションを流します。
+スキーマを見るだけの道具では <code>DBUtil.loadReadOnly(...)</code> を使います（3.6.0 から）。</p>
+<pre class="code"><code class="lang-java">DBUtil.loadReadOnly(Conf.conf().config(), Tool.<span class="h-k">class</span>);   <span class="h-c">// 何も作らない。書く SQL は DB が断る</span>
+</code></pre>
+<p>データベースが無ければ、作らずに例外（<code>DB_007</code>）です。管理の表も用意しないので、<strong>アプリの起動には使いません。</strong>
+<code>migrateCheck</code> と <code>codegenCheckReadOnly</code> はこれでつなぎます。</p>
 <table>
 <thead>
 <tr>
@@ -691,6 +699,7 @@ String same = row.getString(Post.title);</code></pre>
 <p>MySQL の <code>JSON</code>、PostgreSQL の <code>json</code> / <code>jsonb</code> の列は、<strong>読んだ時点で <code>Data</code>（オブジェクト）か <code>List</code>（配列）になります。</strong></p>
 <pre class="code"><code class="lang-java">row.getStringList(<span class="h-s">"tags"</span>);      <span class="h-c">// ["a", "b"]  配列の列</span>
 row.getData(<span class="h-s">"options"</span>);         <span class="h-c">// オブジェクトの列</span>
+row.findData(<span class="h-s">"options"</span>);        <span class="h-c">// 同じものを Optional で（NULL なら空。行は変わらない。3.6.0 から）</span>
 row.getString(<span class="h-s">"tags"</span>);          <span class="h-c">// "a"  ← 配列の先頭の要素だけ。JSON の文字ではない</span>
 </code></pre>
 <p><strong>配列の列を <code>getString</code> すると先頭の要素だけが返ります</strong>（そうしたときは1度だけ WARN が出ます）。
@@ -883,6 +892,7 @@ DROP TABLE `note`;
 			<li class="level-2"><a href="#接続の暗号化tls">接続の暗号化（TLS）</a></li>
 			<li class="level-2"><a href="#db-製品を選ぶ">DB 製品を選ぶ</a></li>
 			<li class="level-2"><a href="#データベースがまだ無いとき">データベースがまだ無いとき</a></li>
+			<li class="level-3"><a href="#読むだけでつなぐ">読むだけでつなぐ</a></li>
 			<li class="level-3"><a href="#その製品で書けないもの">その製品で書けないもの</a></li>
 			<li class="level-3"><a href="#気をつけること">気をつけること</a></li>
 			<li class="level-2"><a href="#起動時に繋ぐ">起動時に繋ぐ</a></li>

@@ -310,7 +310,66 @@ onComplete ※必ず通る
 </tr>
 </tbody>
 </table>
-<p>本数を絞りたいところでは <code>VirtualThreadManager</code> を使います。</p>
+<h2 id="並べて走らせる">並べて走らせる<a class="anchor" href="#並べて走らせる">#</a></h2>
+<p>1つの処理の中で、待ち時間の長いもの（別々の DB・外の API など）を並べるなら <code>VirtualThreadManager</code> を使います（<code>io.jimble.util.thread</code>）。
+CPU を使う計算なら <code>ThreadManager</code>（プラットフォームスレッドのプール）です。使い方は同じです。</p>
+<pre class="code"><code class="lang-java"><span class="h-k">try</span> (VirtualThreadManager threads = <span class="h-k">new</span> VirtualThreadManager(<span class="h-n">4</span>)) {
+
+	Future&lt;Integer&gt; stock = threads.submit(() -&gt; countStock());
+	Future&lt;Integer&gt; order = threads.submit(() -&gt; countOrder());
+
+	<span class="h-c">// 1つでも失敗・時間切れなら、ここで例外。先へ進まない</span>
+	threads.joinOrThrow(Duration.ofSeconds(<span class="h-n">10</span>));
+
+	<span class="h-k">int</span> total = stock.resultNow() + order.resultNow();
+	assertEquals(<span class="h-n">5</span>, total);
+
+}</code></pre>
+<p><strong><code>joinOrThrow</code> が正常に戻ったら、投入した処理は全部成功しています</strong>（3.6.0 から）。そうでなければ例外で、何が起きたかは型で分かれます。</p>
+<table>
+<thead>
+<tr>
+<th>起きたこと</th>
+<th>例外</th>
+<th>残りの処理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>例外を投げた処理があった</td>
+<td><code>TaskFailedException</code></td>
+<td>最後まで走らせてから投げる</td>
+</tr>
+<tr>
+<td>時間内に終わらなかった</td>
+<td><code>TaskTimeoutException</code>（<code>unfinishedCount()</code>）</td>
+<td>取り消す</td>
+</tr>
+<tr>
+<td>待っている側が割り込まれた</td>
+<td><code>TaskInterruptedException</code>（割り込みの印は戻してある）</td>
+<td>取り消す</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>いくつも失敗したら、投入した順</strong>です。先頭が <code>getCause()</code>、残りは <code>getSuppressed()</code>。まとめて見るなら <code>failures()</code>（100件まで。全部の数は <code>failureCount()</code>）</li>
+<li>**取り消しは割り込みです。**割り込みを見ない処理は、例外のあともしばらく走っていることがあります</li>
+<li>自分で <code>Future.cancel</code> した処理は、失敗に数えません。途中で全部やめるなら <code>cancelAll()</code></li>
+<li>待ち始めたあと・閉じたあとの投入は <code>RejectedExecutionException</code> です</li>
+<li><strong><code>joinOrThrow</code> を書き忘れて閉じると、<code>close()</code> が例外を投げます</strong>（終わっていない処理があれば取り消して <code>IllegalStateException</code>、誰も受け取っていない失敗があれば <code>TaskFailedException</code>）</li>
+</ul>
+<div class="callout callout-trap"><p class="callout-title">落とし穴</p>
+<p>**<code>waitThread()</code> と <code>awaitTermination(...)</code> は、終わったことしか見ません。**処理が例外を投げていても正常に戻ります。
+続きが成功を前提にするなら <code>joinOrThrow</code> で待ってください。
+<code>execute(...)</code> で投入した処理の失敗も、<code>joinOrThrow</code> なら集まります。</p>
+</div>
+<div class="callout callout-trap"><p class="callout-title">落とし穴</p>
+<p><strong><code>Context.current()</code> も <code>ScopedValue</code> も、投入した処理へ引き継ぎません。</strong>
+リクエストの <code>Context</code> はそのスレッドのもので、並べて触る作りではないためです。
+要る値（ログインしている人の ID など）は<strong>投入する前に取り出して</strong>渡してください。
+トランザクションも引き継ぎません。中で取った <code>DB</code> は別の接続になります（並べた数だけ接続を使います）。</p>
+</div>
 <div class="callout callout-note"><p class="callout-title">補足</p>
 <p><code>VirtualThreadManager(n)</code> の <code>n</code> は「<strong>同時に走る</strong>本数」です。
 セマフォを取るのは仮想スレッドを起こした後なので、待っているスレッドは作られています。
@@ -349,6 +408,51 @@ onComplete ※必ず通る
 </tr>
 </tbody>
 </table>
+<h2 id="起動するとき">起動するとき<a class="anchor" href="#起動するとき">#</a></h2>
+<p>起動時に用意するものは、<code>Startup</code> に<strong>走らせる順に</strong>書いて、どの入口（Web・バッチ・スケジューラ・テスト）からも同じものを呼びます。</p>
+<pre class="code"><code class="lang-java"><span class="h-k">public</span> <span class="h-k">static</span> <span class="h-k">final</span> Startup STARTUP = Startup.named(<span class="h-s">"app"</span>)
+	.step(<span class="h-s">"マイグレーション"</span>, Migration::install)
+	.step(<span class="h-s">"DB"</span>, () -&gt; DBUtil.load(Conf.conf().config(), App.<span class="h-k">class</span>), DBUtil::stop).after(<span class="h-s">"マイグレーション"</span>)
+	.step(<span class="h-s">"キューの表"</span>, () -&gt; <span class="h-k">new</span> MqQueue(<span class="h-s">"notice"</span>).install()).after(<span class="h-s">"DB"</span>)
+	.build();
+
+<span class="h-k">public</span> <span class="h-k">static</span> <span class="h-k">void</span> main (String[] args) {
+	STARTUP.run();
+	JimbleServer.start(<span class="h-k">new</span> App());
+}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>順番</td>
+<td><strong>書いた順に走ります。</strong><code>after</code> は並べ替えではなく、「これより前に要る」という決まりです</td>
+</tr>
+<tr>
+<td>走らせる前の確認</td>
+<td><code>preflight()</code> が、順番違い・無い段階・同じ名前を全部返します（何も走らせません）。<code>run()</code> も始める前に見て、間違いがあれば例外にします</td>
+</tr>
+<tr>
+<td>済んだかの確認</td>
+<td><code>require(&quot;DB&quot;)</code> は、済んでいなければ例外にします。<code>states()</code> で段階ごとの様子が取れます</td>
+</tr>
+<tr>
+<td>2度走らせたら</td>
+<td>例外にします。最初に走らせた場所が原因（Caused by）に出ます</td>
+</tr>
+<tr>
+<td>途中で失敗したら</td>
+<td>済んだ段階の片付け（<code>step</code> の3つ目）を逆の順に走らせてから、元の例外を投げます。片付けの失敗は suppressed に入ります</td>
+</tr>
+</tbody>
+</table>
+<p><code>run()</code> が返すものを閉じると、片付けが逆の順に走ります。動かし続けるなら閉じなくてかまいません。
+<strong>片付けはそのプロセスの終わりには自動で走りません</strong>（DB プールやサーバーは、下の <code>Shutdown</code> に自分で預けています）。</p>
 <h2 id="止めるとき">止めるとき<a class="anchor" href="#止めるとき">#</a></h2>
 <p>止め方は1か所（<code>Shutdown</code>）に預けます。</p>
 <pre class="code"><code class="lang-java">Shutdown.add(<span class="h-s">"わたしのワーカー"</span>, worker::stop);
@@ -406,8 +510,10 @@ onComplete ※必ず通る
 			<li class="level-3"><a href="#送ったら止まるは1か所で見ている">「送ったら止まる」は1か所で見ている</a></li>
 			<li class="level-3"><a href="#executor">Executor</a></li>
 			<li class="level-2"><a href="#どこが何のスレッドで動くか">どこが何のスレッドで動くか</a></li>
+			<li class="level-2"><a href="#並べて走らせる">並べて走らせる</a></li>
 			<li class="level-2"><a href="#詰まるのはスレッドではなく接続プール">詰まるのはスレッドではなく接続プール</a></li>
 			<li class="level-2"><a href="#仮想スレッドで気をつけること">仮想スレッドで気をつけること</a></li>
+			<li class="level-2"><a href="#起動するとき">起動するとき</a></li>
 			<li class="level-2"><a href="#止めるとき">止めるとき</a></li>
 		</ul>
 	</nav>

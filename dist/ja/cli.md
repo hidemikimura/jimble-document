@@ -6,9 +6,11 @@
 使い方: jimble <コマンド>
 
   new <name>              プロジェクトの雛形を作る
-  migrate                 未適用のマイグレーションを適用する
-  migrateCheck            当たっているかを確かめる（DB には書かない）
-  codegen <ソースルート>   テーブル定義のコードを生成する（例: src/main/java）
+  migrate                 未適用のマイグレーションを適用する（DB: 書込みあり）
+  migrateCheck            当たっているかを確かめる（DB: 読取りのみ）
+  codegen <ソースルート>   テーブル定義のコードを生成する（例: src/main/java。DB: 書込みあり）
+  codegenReadOnly <ソースルート>
+                          いまの DB から生成する（DB: 読取りのみ。未適用があれば警告）
   version                 版を表示する
 ```
 
@@ -34,7 +36,7 @@ export PATH="$PWD/jimble-cli/build/install/jimble/bin:$PATH"
 
 ```bash
 $ jimble version
-jimble 3.5.1-SNAPSHOT
+jimble 3.6.1-SNAPSHOT
 ```
 
 毎回書きたくなければ、`~/.zshrc` に上の `export` を足すか、リンクを張ってください。
@@ -57,7 +59,7 @@ ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
 ### 手元でビルドした jimble を使うとき
 
 `jimble new` が作る `build.gradle.kts` は、**CLI をビルドした版**を参照します。
-公開していない版（`3.5.1-SNAPSHOT` など）なら、**先にローカルへ publish**してください。
+公開していない版（`3.6.1-SNAPSHOT` など）なら、**先にローカルへ publish**してください。
 
 ```bash
 ./gradlew publishToMavenLocal
@@ -160,6 +162,9 @@ $ curl http://localhost:9000/hello
 
 並べた DB に当てるオプション（`--data-source`・`--migration-dir`・`--parallel`・`--keep-going`）と、
 当たっているかを確かめる `migrateCheck` は [並べた DB に当てる](./codegen#並べた-db-に当てる) を見てください。
+
+`codegen` は、マイグレーションは当てませんが、つなぐときに、無ければデータベースと管理の表を作ります。
+**DB に何も書かずに生成したいときは `codegenReadOnly`** です（3.6.0 から。[CLI から](./codegen#cli-から)）。
 
 ## 版を確認する
 

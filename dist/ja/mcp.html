@@ -288,9 +288,129 @@ resource(<span class="h-s">"blog://latest"</span>, LatestPostsResource::<span cl
 	<span class="h-k">return</span> JsonSchema.<span class="h-k">object</span>()
 		.string(<span class="h-s">"title"</span>, <span class="h-s">"タイトル（%d 文字まで）"</span>.formatted(MAX_TITLE)).required()
 		.string(<span class="h-s">"body"</span>, <span class="h-s">"本文"</span>)
-		.bool(<span class="h-s">"published"</span>, <span class="h-s">"すぐ公開するか（既定は非公開）"</span>);
+		.bool(<span class="h-s">"published"</span>, <span class="h-s">"すぐ公開するか（既定は非公開）"</span>)
+		.additionalProperties(<span class="h-k">false</span>);
 
 }</code></pre>
+<h2 id="引数はツールの前に確かめる">引数はツールの前に確かめる<a class="anchor" href="#引数はツールの前に確かめる">#</a></h2>
+<p><strong>宣言に合わない引数では、ツールは動きません</strong>（3.6.0 から。3.5 までは <code>required</code> の有無だけを見ていました）。
+違反は位置と直し方を付けて、まとめて（20 件まで）<code>isError</code> で返ります。<strong>引数の値は載せません</strong>（型名と長さまで）。</p>
+<pre class="code"><code class="lang-text">引数が正しくないので、ツールは実行していません。次を直して呼び直してください:
+- page: integer が要りますが string（1 文字） です。引用符を付けずに数で渡してください
+- items[2].count: 1 以上にしてください
+- kind: 決まった値のどれかにしてください: new, used
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>宣言</th>
+<th>確かめること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>string</code> / <code>integer</code> / <code>number</code> / <code>bool</code> / <code>array</code> / <code>object</code></td>
+<td>型。<strong>読み替えない</strong>（<code>&quot;1&quot;</code> は integer ではない）。<code>1.0</code> は integer</td>
+</tr>
+<tr>
+<td><code>required()</code></td>
+<td>キーがあること</td>
+</tr>
+<tr>
+<td><code>nullable()</code></td>
+<td>付けたものだけ <code>null</code> を通す。付けなければ <code>null</code> は違反（省くのはよい）</td>
+</tr>
+<tr>
+<td><code>min</code> / <code>max</code></td>
+<td>数の範囲（境目を含む）。<strong>文字列の長さには効かない</strong></td>
+</tr>
+<tr>
+<td><code>options(...)</code></td>
+<td>文字列の値の一致</td>
+</tr>
+<tr>
+<td><code>additionalProperties(false)</code></td>
+<td>宣言に無いキーを断る。書かなければ通す（<code>JsonSchema.empty()</code> は断る）。入れ子の中には及ばない</td>
+</tr>
+</tbody>
+</table>
+<p>配列の中身が文字列や数なら <code>JsonSchema.ofString()</code> / <code>ofInteger()</code> / <code>ofNumber()</code> / <code>ofBool()</code> を渡します。</p>
+<pre class="code"><code class="lang-java">JsonSchema.<span class="h-k">object</span>()
+	.array(<span class="h-s">"tags"</span>, <span class="h-s">"タグ"</span>, JsonSchema.ofString().options(<span class="h-s">"java"</span>, <span class="h-s">"db"</span>)).required()
+	.string(<span class="h-s">"note"</span>, <span class="h-s">"メモ"</span>).nullable()
+	.additionalProperties(<span class="h-k">false</span>);
+</code></pre>
+<p><code>pattern</code>・<code>format</code>・<code>maxLength</code>・<code>oneOf</code>・<code>$ref</code> は書けません（確かめないものを宣言させないため）。
+要るならツールの中で見て、<code>ToolResult.error</code> を返してください。</p>
+<p><strong>書いてあるのに効かない宣言は、最初に一覧か呼び出しが来たときに WARN で出ます</strong>（<code>RouteTool</code> は登録したとき）。文字列に付けた <code>max</code>、整数に付けた <code>options</code>、<code>input</code> に無いパスの <code>{name}</code> などです。
+テストで空であることを確かめるか、<code>mcp.strict_schema = true</code> で登録ごと止められます。</p>
+<pre class="code"><code class="lang-java">assertEquals(Map.of(), <span class="h-k">new</span> BlogMcp().registry().schemaProblems());</code></pre>
+<p><code>arguments</code> がオブジェクトでなければ、引数の間違いではなくプロトコルのエラー（<code>-32602</code>）です。</p>
+<h3 id="小数を丸めずに受け取る">小数を丸めずに受け取る<a class="anchor" href="#小数を丸めずに受け取る">#</a></h3>
+<p>JSON の小数は、既定では <code>Double</code> で読みます。<code>12345678901234.5678</code> は <code>12345678901234.568</code> になり、<code>max</code> ちょうどの値が上限を超えたと断られることもあります。
+金額を扱うなら、<code>mcp.exact_decimals = true</code> にしてください（3.6.0 から。既定は <code>false</code>）。</p>
+<ul>
+<li>ツールには、書かれた桁とスケールのままの <code>BigDecimal</code> が届きます。<code>arguments.getBigDecimal(&quot;amount&quot;)</code> で読みます。<code>min</code> / <code>max</code> も丸めずに見ます</li>
+<li><code>RouteTool</code> は、API へ渡す値も、<code>structuredContent</code> に返す値も丸めません。<strong>ただし先の API が <code>bodyJson()</code> で読めば、そこで <code>Double</code> になります。</strong><code>Input</code> の <code>InputField.decimal(...)</code> で読んでください</li>
+<li>整数の型は変わりません（<code>1.0</code> と <code>1e1</code> だけは <code>BigDecimal</code> です。<code>getInt</code> でそのまま読めます）</li>
+<li><code>(Double) arguments.get(&quot;amount&quot;)</code> と受けているツールは <code>ClassCastException</code> になります。<code>getDouble</code> か <code>getBigDecimal</code> に直してから変えてください</li>
+</ul>
+<h3 id="35-から上げるとき">3.5 から上げるとき<a class="anchor" href="#35-から上げるとき">#</a></h3>
+<p>これまで通っていた次の呼び出しが、断られるようになります。</p>
+<table>
+<thead>
+<tr>
+<th>送っていたもの</th>
+<th>直し方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>数や真偽を文字列で（<code>&quot;page&quot;:&quot;2&quot;</code>）</td>
+<td>送る側を直す。文字列でもよいなら <code>string</code> で宣言する</td>
+</tr>
+<tr>
+<td>省略のつもりの <code>null</code></td>
+<td>キーごと省くか、<code>nullable()</code> を付ける</td>
+</tr>
+<tr>
+<td>文字列の配列なのに、中身を <code>JsonSchema.object()</code> と宣言していた</td>
+<td><code>JsonSchema.ofString()</code> にする</td>
+</tr>
+<tr>
+<td><code>input(...)</code> を書いていない <code>RouteTool</code> への引数</td>
+<td><code>input(...)</code> に書く</td>
+</tr>
+</tbody>
+</table>
+<p>すぐに直せないツールは、そのツールだけ前の見方に戻せます。<code>RouteTool</code> なら <code>.validatesInput(false)</code>、
+自分で書いたツールなら <code>validatesInput()</code> で <code>false</code> を返します。全部戻すなら <code>mcp.validate_input = false</code> です。</p>
+<h3 id="結果を宣言と照らす">結果を宣言と照らす<a class="anchor" href="#結果を宣言と照らす">#</a></h3>
+<p><code>outputSchema()</code> を書いたツールは、成功した結果の <code>structuredContent</code> を宣言と照らせます。</p>
+<table>
+<thead>
+<tr>
+<th><code>mcp.validate_output</code></th>
+<th>合わないとき</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>off</code></td>
+<td>見ない</td>
+</tr>
+<tr>
+<td><code>warn</code></td>
+<td>ログに WARN。結果はそのまま返す</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td>ログに ERROR。結果の代わりに <code>isError</code> を返す（テスト向け）</td>
+</tr>
+</tbody>
+</table>
+<p>書かなければ、<strong>ローカル環境では <code>warn</code>、それ以外は <code>off</code></strong> です。照らすのはツールが動いたあとなので、
+本番で断っても副作用は戻らず、結果を JSON にする手間が1回増えるだけだからです。</p>
 <h2 id="失敗の返し方">失敗の返し方<a class="anchor" href="#失敗の返し方">#</a></h2>
 <p>失敗には2種類あります。</p>
 <table>
@@ -541,6 +661,10 @@ jimble はいつも次の値を付けます。</p>
 	allowed_origins = [<span class="h-s">"https://example.com"</span>]
 	page_size       = <span class="h-n">100</span>
 	instructions    = <span class="h-s">"記事の検索と投稿ができます"</span>
+	validate_input  = <span class="h-k">true</span>      <span class="h-c"># ツールの前に引数を確かめる（既定 true）</span>
+	validate_output = warn      <span class="h-c"># 結果を outputSchema と照らす（off / warn / error。既定はローカルだけ warn）</span>
+	strict_schema   = <span class="h-k">false</span>     <span class="h-c"># 効かない条件のある宣言を、登録で止めるか（既定 false。WARN だけ）</span>
+	exact_decimals  = <span class="h-k">false</span>     <span class="h-c"># 小数を Double にせず、書かれた桁のまま扱うか（既定 false）</span>
 }
 </code></pre>
 <h2 id="origin-を必ず設定してください">Origin を必ず設定してください<a class="anchor" href="#origin-を必ず設定してください">#</a></h2>
@@ -573,7 +697,7 @@ MCP のクラスの中に書くか、<code>before</code> と <code>install</code
 </div>
 <p>購読（<code>subscriptions/listen</code>）の取り消しは、<strong>開いた相手と同じ接続元・<code>Authorization</code>・Cookie から来たものだけ</strong>受けます（2.2.3 から）。
 認証の無い <code>/mcp</code> を同じ接続元から叩かれると、見分けられません。</p>
-<p>**ツールの <code>inputSchema</code> は、<code>required</code> しか確かめません。**型・範囲・<code>enum</code>・余分な引数は、ツールの中で確かめてください（<code>Validation</code> を使えます）。</p>
+<p><strong>引数の検査は認証の代わりになりません。</strong><code>inputSchema</code> で確かめるのは形だけです。その人が触ってよい記事かどうかは、ツールの中で見てください。</p>
 <h2 id="つなぐ">つなぐ<a class="anchor" href="#つなぐ">#</a></h2>
 <pre class="code"><code class="lang-json">{
 	<span class="h-s">"mcpServers"</span>: {
@@ -635,6 +759,10 @@ McpClient client = DefaultMcpClient.builder()
 		<ul>
 			<li class="level-2"><a href="#公開するものを並べる">公開するものを並べる</a></li>
 			<li class="level-2"><a href="#ツールを書く">ツールを書く</a></li>
+			<li class="level-2"><a href="#引数はツールの前に確かめる">引数はツールの前に確かめる</a></li>
+			<li class="level-3"><a href="#小数を丸めずに受け取る">小数を丸めずに受け取る</a></li>
+			<li class="level-3"><a href="#35-から上げるとき">3.5 から上げるとき</a></li>
+			<li class="level-3"><a href="#結果を宣言と照らす">結果を宣言と照らす</a></li>
 			<li class="level-2"><a href="#失敗の返し方">失敗の返し方</a></li>
 			<li class="level-2"><a href="#すでにある-api-をそのまま出す">すでにある API をそのまま出す</a></li>
 			<li class="level-3"><a href="#引数がどこへ行くか">引数がどこへ行くか</a></li>

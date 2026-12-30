@@ -237,7 +237,7 @@
 <tr>
 <td><code>io.jimble.db</code></td>
 <td>マイグレーションとコード生成を <code>compileJava</code> の前に流す</td>
-<td><code>migrate</code> / <code>codegen</code> / <code>codegenCheck</code> / <code>migrateCheck</code></td>
+<td><code>migrate</code> / <code>codegen</code> / <code>codegenCheckReadOnly</code> / <code>migrateAndCodegenCheck</code> / <code>codegenCheck</code> / <code>migrateCheck</code></td>
 </tr>
 <tr>
 <td><code>io.jimble.jte</code></td>
@@ -253,9 +253,9 @@
 </table>
 <pre class="code"><code class="lang-kotlin"><span class="h-k">plugins</span> {
 	application
-	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.5.0"</span>
-	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.5.0"</span>
-	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.5.0"</span>
+	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.6.0"</span>
+	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.6.0"</span>
+	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.6.0"</span>
 }
 </code></pre>
 <p>**Plugin Portal にも Maven Central にも出していません。**jimble の置き場（<code>https://repo.jimble.io</code>）から取るので、
@@ -291,9 +291,9 @@ rootProject.name = <span class="h-s">"memo"</span>
 <pre class="code"><code class="lang-kotlin"><span class="h-c">// build.gradle.kts</span>
 <span class="h-k">plugins</span> {
 	application
-	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.5.0"</span>   <span class="h-c">// src/main/jte を使うなら</span>
-	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.5.0"</span>   <span class="h-c">// ホットリロードを使うなら</span>
-	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.5.0"</span>   <span class="h-c">// DB を使うなら</span>
+	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.6.0"</span>   <span class="h-c">// src/main/jte を使うなら</span>
+	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.6.0"</span>   <span class="h-c">// ホットリロードを使うなら</span>
+	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.6.0"</span>   <span class="h-c">// DB を使うなら</span>
 }
 
 repositories {
@@ -309,7 +309,7 @@ java {
 }
 
 <span class="h-k">dependencies</span> {
-	implementation(<span class="h-s">"io.jimble:jimble-web:3.5.0"</span>)
+	implementation(<span class="h-s">"io.jimble:jimble-web:3.6.0"</span>)
 
 	testImplementation(platform(<span class="h-s">"org.junit:junit-bom:5.11.4"</span>))
 	testImplementation(<span class="h-s">"org.junit.jupiter:junit-jupiter"</span>)
@@ -340,7 +340,7 @@ jimbleRun {
 <div class="callout callout-trap"><p class="callout-title">落とし穴</p>
 <p>**ツールチェーンの指定は要ります。**書かないと、依存の解決の時点で止まります。</p>
 <pre class="code"><code class="lang-text">Dependency resolution is looking for a library compatible with JVM runtime version 21,
-but 'io.jimble:jimble-web:3.5.0' is only compatible with JVM runtime version 25 or newer
+but 'io.jimble:jimble-web:3.6.0' is only compatible with JVM runtime version 25 or newer
 </code></pre>
 </div>
 <h2 id="どれを依存に足すか">どれを依存に足すか<a class="anchor" href="#どれを依存に足すか">#</a></h2>
@@ -408,11 +408,34 @@ but 'io.jimble:jimble-web:3.5.0' is only compatible with JVM runtime version 25 
 </table>
 <p><strong>DB のドライバは要りません</strong>（MySQL / MariaDB と PostgreSQL は <code>jimble-db</code> が持っています）。</p>
 <h2 id="iojimbledb">io.jimble.db<a class="anchor" href="#iojimbledb">#</a></h2>
-<pre class="code"><code class="lang-bash"><span class="h-k">./gradlew</span> migrate       # 未適用の SQL を当てる
-<span class="h-k">./gradlew</span> codegen       # テーブル定義のクラスを作る（migrate のあと）
-<span class="h-k">./gradlew</span> codegenCheck  # コミットされている生成物がスキーマと合うか見る
-<span class="h-k">./gradlew</span> migrateCheck  # マイグレーションが当たっているかを見る（DB には書かない。2.7.8 から）
+<pre class="code"><code class="lang-bash"><span class="h-k">./gradlew</span> migrate                 # 未適用の SQL を当てる
+<span class="h-k">./gradlew</span> migrateCheck            # マイグレーションが当たっているかを見る（2.7.8 から）
+<span class="h-k">./gradlew</span> codegen                 # テーブル定義のクラスを作る（migrate のあと）
+<span class="h-k">./gradlew</span> codegenCheckReadOnly    # コミットされている生成物が、いまの DB と合うか見る（3.6.0 から）
+<span class="h-k">./gradlew</span> migrateAndCodegenCheck  # migrate してから、生成物が合うか見る（3.6.0 から）
+<span class="h-k">./gradlew</span> codegenCheck            # migrateAndCodegenCheck と同じ（3.5 までの名前）
 </code></pre>
+<p><strong>DB へ書き込むかは、タスクごとに決まっています。</strong><code>./gradlew tasks</code> の説明と、実行したときのログにも出ます（3.6.0 から）。</p>
+<table>
+<thead>
+<tr>
+<th>タスク</th>
+<th>DB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>migrate</code>・<code>codegen</code>・<code>migrateAndCodegenCheck</code>・<code>codegenCheck</code></td>
+<td><strong>書込みあり</strong>（<code>migrate</code> を実行します）</td>
+</tr>
+<tr>
+<td><code>migrateCheck</code>・<code>codegenCheckReadOnly</code></td>
+<td>読取りのみ（データベースも管理の表も作りません）</td>
+</tr>
+</tbody>
+</table>
+<p>共有する DB には <code>codegenCheckReadOnly</code>、CI の使い捨ての DB には <code>migrateAndCodegenCheck</code> を使います
+（<a href="./codegen#生成物がずれていないか確かめる">生成物がずれていないか確かめる</a>）。</p>
 <p><code>migrate</code>・<code>migrateCheck</code> にオプションを渡すときは <code>jimble.migrateArgs</code> に書きます（2.7.8 から）。</p>
 <pre class="code"><code class="lang-bash"><span class="h-k">./gradlew</span> migrate -Pjimble.migrateArgs="--migration-dir shop --parallel 4 --keep-going"
 </code></pre>
@@ -463,7 +486,7 @@ DB の状態は Gradle からは見えないためです。</p>
 入れると <code>compileJava → codegen → compileJava</code> で循環します。
 SQL も設定もリソース側にあるので、これで足ります。</p>
 </div>
-<p><code>codegenCheck</code> がずれを見つけると、こう言って落ちます。</p>
+<p><code>codegenCheckReadOnly</code>・<code>migrateAndCodegenCheck</code>・<code>codegenCheck</code> がずれを見つけると、こう言って落ちます。</p>
 <pre class="code"><code class="lang-text">コミットされている生成物がスキーマと一致しません（2 件）。codegen を実行してコミットしてください。
   生成物が古いです: db/blog_example/table/post/Post.java
   生成物が足りません: db/blog_example/table/tag/Tag.java
@@ -653,6 +676,10 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
 <td><code>./gradlew jimbleCheck</code></td>
 <td>jimble の<strong>既知の落とし穴</strong>をソースと設定から見つける。見つけたものには直し方と引き先を付ける</td>
 </tr>
+<tr>
+<td><code>./gradlew jimbleInfo</code></td>
+<td>版・設定・生成物・確かめ方・起動の様子を <strong>JSON で出す</strong>。アプリは動かさず、DB にも繋がない</td>
+</tr>
 </tbody>
 </table>
 <h3 id="jimbleskills">jimbleSkills<a class="anchor" href="#jimbleskills">#</a></h3>
@@ -755,7 +782,7 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
 <tr>
 <td>J305</td>
 <td>ERROR</td>
-<td><code>System.exit(result.isExecuted() ? 0 : 1)</code>（<code>isExecuted()</code> は「走ったか」。失敗しても 0 で終わる）。変数越し・<code>if (result.isExecuted()) { System.exit(0); }</code> も見る。同じメソッドで <code>completed</code> / <code>error</code> / <code>canceled</code> のどれかを見ていれば出さない</td>
+<td><code>System.exit(result.isExecuted() ? 0 : 1)</code>（<code>isExecuted()</code> は「走ったか」。失敗しても 0 で終わる）。変数越し・<code>if (result.isExecuted()) { System.exit(0); }</code> も見る。同じメソッドで <code>completed</code> / <code>error</code> / <code>canceled</code> のどれかを見ているか、<code>exitCode(...)</code> / <code>isSuccess()</code> で終わり方を決めていれば出さない。直し方は <code>System.exit(result.exitCode(ExitCodePolicy.completed_only))</code></td>
 </tr>
 <tr>
 <td>J401</td>
@@ -1053,7 +1080,9 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
 <pre class="code"><code class="lang-json">{
   <span class="h-s">"format"</span>: <span class="h-n">1</span>,
   <span class="h-s">"project"</span>: <span class="h-s">":app"</span>,
-  <span class="h-s">"jimble"</span>: <span class="h-s">"3.4.0"</span>,
+  <span class="h-s">"jimble"</span>: <span class="h-s">"3.6.0"</span>,
+  <span class="h-s">"result"</span>: <span class="h-s">"failed"</span>,
+  <span class="h-s">"notChecked"</span>: [<span class="h-s">"compile"</span>, <span class="h-s">"test"</span>, <span class="h-s">"database"</span>],
   <span class="h-s">"summary"</span>: { <span class="h-s">"error"</span>: <span class="h-n">1</span>, <span class="h-s">"warn"</span>: <span class="h-n">0</span>, <span class="h-s">"files"</span>: <span class="h-n">42</span>, <span class="h-s">"calls"</span>: <span class="h-n">310</span>, <span class="h-s">"unresolvedCalls"</span>: <span class="h-n">2</span> },
   <span class="h-s">"findings"</span>: [
     { <span class="h-s">"rule"</span>: <span class="h-s">"J301"</span>, <span class="h-s">"level"</span>: <span class="h-s">"ERROR"</span>, <span class="h-s">"file"</span>: <span class="h-s">"src/main/java/demo/Boot.java"</span>, <span class="h-s">"line"</span>: <span class="h-n">12</span>, <span class="h-s">"message"</span>: <span class="h-s">"…"</span>, <span class="h-s">"fix"</span>: <span class="h-s">"…"</span>, <span class="h-s">"url"</span>: <span class="h-s">"https://jimble.io/ja/codegen.md"</span> }
@@ -1064,10 +1093,120 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
   <span class="h-s">"declarationErrors"</span>: []
 }
 </code></pre>
-<p><code>file</code> はプロジェクトからの相対パスです。ファイルや行に依らないものは <code>&quot;&quot;</code> と <code>0</code> になります。
+<p><code>result</code> は <code>passed</code> / <code>failed</code> / <code>incomplete</code> です（3.6.0 から）。<strong><code>unverified</code> が残っていれば、タスクが通っても <code>incomplete</code></strong> です。
+<code>file</code> はプロジェクトからの相対パスです。ファイルや行に依らないものは <code>&quot;&quot;</code> と <code>0</code> になります。
 <code>unverified</code> の <code>rule</code> は、アプリの規則で確かめられなかったときだけ <code>app:tenant</code> のように入ります。<code>declarationErrors</code> は宣言の間違いです。
 <code>undecidedLevel = &quot;ERROR&quot;</code> で落とすものには、<code>&quot;level&quot;: &quot;ERROR&quot;</code> と <code>&quot;fix&quot;</code> が付きます。違反ではないので、<code>findings</code> にも <code>summary.error</code> にも入りません。
 <code>format</code> は、項目を消すか意味を変えるときに上げます（足すだけなら上げません）。</p>
+<h4 id="check--build-でも流す">check / build でも流す<a class="anchor" href="#check--build-でも流す">#</a></h4>
+<p>3.6.0 から、<code>./gradlew check</code>（と <code>build</code>）に載せられます。</p>
+<pre class="code"><code class="lang-kotlin">jimbleCheck {
+	runOnCheck = <span class="h-k">true</span>
+}
+</code></pre>
+<ul>
+<li><strong>既定は <code>false</code></strong> です。版を上げただけで、今まで通っていた <code>build</code> が落ちることはありません。<code>jimble new</code> の雛形は <code>true</code> です</li>
+<li>既存のアプリは、先に <code>./gradlew jimbleCheck</code> を流して <code>ERROR</code> を直してから書いてください。書いたあとは、<code>ERROR</code> があると <code>check</code> と <code>build</code> が落ちます（<code>WARN</code> は落ちません）</li>
+<li>単独の <code>jimbleCheck</code> は、<code>true</code> でもコンパイルも DB も待ちません</li>
+</ul>
+<h4 id="何を確かめたかを見る">何を確かめたかを見る<a class="anchor" href="#何を確かめたかを見る">#</a></h4>
+<p>jimble のプラグインを当てたプロジェクトは、コンパイル・テスト・静的解析・DB の確認のどれかを流すたびに、
+<strong>その実行で何を確かめたか</strong>を <code>build/reports/jimble/verification.json</code> に書きます（3.6.0 から）。</p>
+<pre class="code"><code class="lang-json">{
+  <span class="h-s">"format"</span>: <span class="h-n">1</span>,
+  <span class="h-s">"project"</span>: <span class="h-s">":app"</span>,
+  <span class="h-s">"result"</span>: <span class="h-s">"incomplete"</span>,
+  <span class="h-s">"steps"</span>: {
+    <span class="h-s">"compile"</span>: { <span class="h-s">"result"</span>: <span class="h-s">"passed"</span>, <span class="h-s">"tasks"</span>: { <span class="h-s">":app:compileJava"</span>: <span class="h-s">"executed"</span>, <span class="h-s">":app:compileTestJava"</span>: <span class="h-s">"up_to_date"</span> } },
+    <span class="h-s">"test"</span>: { <span class="h-s">"result"</span>: <span class="h-s">"incomplete"</span>, <span class="h-s">"tasks"</span>: { <span class="h-s">":app:dbTest"</span>: <span class="h-s">"not_run"</span>, <span class="h-s">":app:test"</span>: <span class="h-s">"executed"</span> } },
+    <span class="h-s">"staticAnalysis"</span>: { <span class="h-s">"result"</span>: <span class="h-s">"passed"</span>, <span class="h-s">"tasks"</span>: { <span class="h-s">":app:jimbleCheck"</span>: <span class="h-s">"executed"</span> } },
+    <span class="h-s">"database"</span>: { <span class="h-s">"result"</span>: <span class="h-s">"not_configured"</span>, <span class="h-s">"tasks"</span>: {  } }
+  },
+  <span class="h-s">"databaseWrites"</span>: []
+}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th><code>result</code></th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>passed</code></td>
+<td>確かめて、直すものが無かった</td>
+</tr>
+<tr>
+<td><code>failed</code></td>
+<td>直すものがある・タスクが落ちた</td>
+</tr>
+<tr>
+<td><code>incomplete</code></td>
+<td>一部を確かめられなかった（<code>jimbleCheck</code> の <code>unverified</code>・流していないタスク・<code>--tests</code> や <code>filter</code> での絞り込み・<code>ignoreFailures</code>）</td>
+</tr>
+<tr>
+<td><code>not_run</code></td>
+<td>この実行では確かめていない（テストが1つも無いときも）</td>
+</tr>
+<tr>
+<td><code>not_configured</code></td>
+<td>確かめるものを置いていない（<code>io.jimble.db</code> を当てていない、など）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>全体の <code>result</code> は、流していない段階が1つでもあれば <code>passed</code> になりません。</strong>
+書くのは最後の1回分だけです。<code>databaseWrites</code> は、その実行で DB を書き換えたタスク（<code>migrate</code>）です。</p>
+<h3 id="jimbleinfo">jimbleInfo<a class="anchor" href="#jimbleinfo">#</a></h3>
+<p>開発しているアプリの様子を、AI や道具が読める JSON で <code>build/reports/jimble/jimbleInfo.json</code> に書きます（3.6.0 から）。</p>
+<pre class="code"><code class="lang-bash"><span class="h-k">./gradlew</span> jimbleInfo
+</code></pre>
+<p><strong>アプリを動かしません。</strong><code>main</code> も <code>App</code> のコンストラクタも呼ばず、DB にも繋がず、コンパイルも待ちません。</p>
+<table>
+<thead>
+<tr>
+<th>項目</th>
+<th>中身</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>build</code> / <code>dependencies</code></td>
+<td>jimble・Gradle・Java の版、外部の依存の版</td>
+</tr>
+<tr>
+<td><code>conf</code></td>
+<td>読んだファイル、環境、書いてある設定のキーと場所、<a href="config.md">書き間違い</a>。<strong>文字列の値は出しません</strong></td>
+</tr>
+<tr>
+<td><code>generated</code></td>
+<td>テンプレートとテーブルクラスがあるか。DB と合っているかは分かりません</td>
+</tr>
+<tr>
+<td><code>verification</code></td>
+<td>前の <code>verification.json</code> と <code>jimbleCheck.json</code>。そのあとに、このモジュールか、依存する隣のモジュールのソース・ビルドの設定を直していれば <code>stale</code></td>
+</tr>
+<tr>
+<td><code>commands</code></td>
+<td>確かめるためのコマンドと、DB に触るか（<code>none</code> / <code>reads</code> / <code>writes</code>。隣のモジュールの <code>migrate</code> が流れるなら <code>writes</code>）</td>
+</tr>
+<tr>
+<td><code>unresolvedDependencies</code></td>
+<td>解決できなかった依存</td>
+</tr>
+<tr>
+<td><code>app</code></td>
+<td>起動の様子（<code>not_started</code> / <code>building</code> / <code>build_failed</code> / <code>start_failed</code> / <code>running</code> / <code>stopped</code>）。<code>running</code> のときだけ、ルート・属性・フィルタが入ります</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>分からないものは <code>status</code>（<code>not_available</code> / <code>not_run</code> / <code>not_started</code> など）で書きます。隣のモジュールとして jimble を取り込んでいるときは、<code>conf</code> は <code>not_available</code> です</li>
+<li><strong>ルートは、<code>jimbleRun</code> で動いているアプリが自分で <code>build/</code> に書いたもの</strong>です。HTTP の口は増えません</li>
+<li>属性の値は、真偽・列挙と、jimble の権限の名前（<code>Auth.ROLE</code> など）だけを出します。ほかは型の名前までです</li>
+<li>パスやフィルタの名前から、認証しているか・何を受け取るかは決められません（<code>notDescribed</code>）</li>
+</ul>
+<p>テストなど、アプリを自分で組み立てた所では <code>io.jimble.web.server.AppInfo.of(new App())</code> で同じルートの情報が取れます。</p>
 
 		</article>
 
@@ -1093,6 +1232,7 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
 			<li class="level-2"><a href="#ai-向けのタスク">AI 向けのタスク</a></li>
 			<li class="level-3"><a href="#jimbleskills">jimbleSkills</a></li>
 			<li class="level-3"><a href="#jimblecheck">jimbleCheck</a></li>
+			<li class="level-3"><a href="#jimbleinfo">jimbleInfo</a></li>
 		</ul>
 	</nav>
 </div>

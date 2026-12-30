@@ -549,7 +549,7 @@ Only a batch that checks the cancel order can step aside. <strong>A batch that n
 		BatchResult result = BatchExecutor.start(args);       <span class="h-c">// 4. run</span>
 
 		DBUtil.stop();
-		System.exit(result == BatchResult.completed ? <span class="h-n">0</span> : <span class="h-n">1</span>);
+		System.exit(result.exitCode(ExitCodePolicy.completed_only));
 
 	}
 
@@ -558,8 +558,93 @@ Only a batch that checks the cancel order can step aside. <strong>A batch that n
 <pre class="code"><code class="lang-bash">java -Djimble.env=prod -cp app.jar blog.BlogBatch class=blog.batch.PostCleanupBatch days=30
 </code></pre>
 <p>Anything you pass as <code>key=value</code> lands in <code>args.cliArgs</code>.
-The environment comes from <code>-Djimble.env</code> (passing <code>env=</code> does not change it, and a value that differs from the running environment stops the batch).
-Exit with 0 only on <code>completed</code>. <code>isExecuted()</code> means &quot;it ran&quot;, and is <code>true</code> for <code>error</code> and <code>canceled</code> too.</p>
+The environment comes from <code>-Djimble.env</code> (passing <code>env=</code> does not change it, and a value that differs from the running environment stops the batch).</p>
+<h3 id="exit-codes">Exit codes<a class="anchor" href="#exit-codes">#</a></h3>
+<p><strong>Pass a policy</strong> to <code>result.exitCode(...)</code> to get the exit code (since 3.6.0). It is 0 or 1.</p>
+<table>
+<thead>
+<tr>
+<th>Result</th>
+<th><code>isExecuted()</code></th>
+<th><code>isSuccess()</code></th>
+<th><code>completed_only</code></th>
+<th><code>allow_skipped</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>completed</code></td>
+<td>true</td>
+<td><strong>true</strong></td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td>true</td>
+<td>false</td>
+<td>1</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>canceled</code></td>
+<td>true</td>
+<td>false</td>
+<td>1</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>skipped_disabled</code> (disabled in the master)</td>
+<td>false</td>
+<td>false</td>
+<td>1</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td><code>skipped_concurrent</code> (concurrency limit)</td>
+<td>false</td>
+<td>false</td>
+<td>1</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td><code>skipped_all_stopped</code> (all batches stopped)</td>
+<td>false</td>
+<td>false</td>
+<td>1</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td><code>skipped_not_registered</code></td>
+<td>false</td>
+<td>false</td>
+<td>1</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>skipped_no_master</code> (no row in the master)</td>
+<td>false</td>
+<td>false</td>
+<td>1</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>invalid_args</code> (missing arguments)</td>
+<td>false</td>
+<td>false</td>
+<td>1</td>
+<td>1</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>When in doubt, use <code>ExitCodePolicy.completed_only</code>: cron and monitoring also notice a batch that did not run</li>
+<li>Use <code>allow_skipped</code> if a skip you caused on purpose should not raise an alert.
+A missing registration, a typo in <code>class=</code> and bad arguments never fix themselves, so they are not 0</li>
+<li><strong>Do not decide with <code>isExecuted()</code>.</strong> It means &quot;it ran&quot;, and is <code>true</code> for <code>error</code> and <code>canceled</code> too (J305 in <code>jimbleCheck</code>)</li>
+<li>For a different code per result, decide it yourself with <code>switch (result)</code></li>
+</ul>
+<p><code>result == BatchResult.completed ? 0 : 1</code> from 3.5 and earlier keeps working; it equals <code>completed_only</code>.</p>
 <p>To run on cron, stand up a separate resident process with <code>DbScheduler</code> as its entry point.</p>
 <h2 id="the-admin-screen">The admin screen<a class="anchor" href="#the-admin-screen">#</a></h2>
 <p>Add <code>jimble-batch-manager</code> and you get a web view that lists your batches and lets you run them, cancel them, and read their history.</p>
@@ -610,6 +695,7 @@ next request, and <code>previous</code> as <code>before</code>.</p>
 			<li class="level-3"><a href="#running-per-data-source">Running per data source</a></li>
 			<li class="level-2"><a href="#double-starts">Double starts</a></li>
 			<li class="level-2"><a href="#running-one-on-its-own">Running one on its own</a></li>
+			<li class="level-3"><a href="#exit-codes">Exit codes</a></li>
 			<li class="level-2"><a href="#the-admin-screen">The admin screen</a></li>
 		</ul>
 	</nav>

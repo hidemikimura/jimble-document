@@ -283,6 +283,10 @@
 <td><code>integer()</code> / <code>integer(min, max)</code> / <code>integerMin</code> / <code>integerMax</code> / <code>number()</code> / <code>number(min, max)</code> / <code>numberMin</code> / <code>numberMax</code></td>
 </tr>
 <tr>
+<td>型を決めた数（3.6.0）</td>
+<td><code>int32()</code> / <code>int32(min, max)</code> / <code>int64()</code> / <code>int64(min, max)</code> / <code>decimal()</code> / <code>decimal(precision, scale[, min, max])</code></td>
+</tr>
+<tr>
 <td>形式</td>
 <td><code>bool()</code> / <code>email()</code> / <code>url()</code> / <code>domain()</code> / <code>date()</code> / <code>date(format)</code> / <code>regex(regex)</code> / <code>enumType(Class)</code></td>
 </tr>
@@ -300,10 +304,16 @@
 </tr>
 <tr>
 <td>値の数</td>
-<td><code>single()</code>（3.2.0）</td>
+<td><code>single()</code>（3.2.0） / <code>multiple()</code>（3.6.0）</td>
 </tr>
 </tbody>
 </table>
+<div class="callout callout-note"><p class="callout-title">補足</p>
+<p><strong><code>integer()</code> は long の範囲まで通します。</strong><code>&quot;2147483648&quot;</code> は検査を通り、そのあとの <code>getInt</code> が落ちます（500）。
+<code>getInt</code> で読む項目には <strong><code>int32()</code></strong>、<code>getLong</code> には <code>int64()</code>、<code>getBigDecimal</code> には <code>decimal()</code> を積んでください（3.6.0）。
+通った値は、対応する getter で必ず読めます。この3つは <code>single()</code> も兼ねるので、一覧で受けるなら続けて <code>multiple()</code> を積みます。
+読む場所まで決めるなら、下の「型付きの入力」を使います。</p>
+</div>
 <div class="callout callout-note"><p class="callout-title">補足</p>
 <p><strong><code>empty()</code> 以外は、空を通します。</strong>
 <code>textLengthMax(100)</code> は「入っているなら 100 文字以内」という意味で、
@@ -361,8 +371,54 @@ Data messages = ValidationMessages.toMessages(errors);</code></pre>
 <li>**送られてこなかった項目は、<code>empty()</code>（<code>required()</code>）を積んだルールだけ落とします。**ほかのルールは見ません</li>
 <li><code>insertRequired()</code> を付けたルールは「登録のときだけ必須、更新は送られたときだけ見る」です（下の「登録のときだけ必須」）</li>
 <li>1つの列に配列が来たら、要素ごとに回します</li>
-<li><code>put(rule)</code>（列なし）で、項目に紐づかない相関チェックも書けます</li>
+<li><code>put(rule)</code>（列なし）で、項目に紐づかない相関チェックも書けます。どの列の誤りかは <code>InvalidInputException</code> で決めます（下の「検証器を自作する」）。決めなければ項目名は <code>unknown</code> です</li>
 </ul>
+<h3 id="検証器を自作する">検証器を自作する<a class="anchor" href="#検証器を自作する">#</a></h3>
+<p><code>custom(...)</code> は、<strong>入力の誤りなら <code>false</code></strong> を返します。理由や列を添えたいときは <code>InvalidInputException</code> を投げます（3.6.0）。文言は 422 の本文にそのまま載ります。</p>
+<pre class="code"><code class="lang-java">rules.put(<span class="h-k">new</span> ValidationRule().custom((db, req, insert, value) -&gt; {
+	<span class="h-k">if</span> (req.getInt(<span class="h-s">"start"</span>) &gt;= req.getInt(<span class="h-s">"end"</span>)) {
+		<span class="h-k">throw</span> <span class="h-k">new</span> InvalidInputException(Event.end, <span class="h-s">"終わりは始まりより後にしてください"</span>);
+	}
+	<span class="h-k">return</span> <span class="h-k">true</span>;
+}));
+</code></pre>
+<p><strong>ほかの例外は、入力の誤りとして扱いません</strong>（3.6.0）。</p>
+<table>
+<thead>
+<tr>
+<th>検証器が出したもの</th>
+<th>結果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>false</code> / <code>InvalidInputException</code></td>
+<td>422</td>
+</tr>
+<tr>
+<td><code>DataConversionException</code>（<strong>リクエストの値</strong>を <code>req.getInt(...)</code> などで読めなかった）</td>
+<td>422（その項目の誤り）</td>
+</tr>
+<tr>
+<td><code>ValidationException</code>（中で別の <code>rules.validate(...)</code> を回した）</td>
+<td>422（中のエラーを重ねる）</td>
+</tr>
+<tr>
+<td>ほかの <code>HttpException</code>（403 など）</td>
+<td>そのまま</td>
+</tr>
+<tr>
+<td>そのほか（検証器のバグ、DB の失敗、DB の行を読めなかった <code>DataConversionException</code>）</td>
+<td><strong>500</strong>。<code>ValidatorFailedException</code> に項目・検証器・元の例外が入り、実行 ID つきでログに出る</td>
+</tr>
+</tbody>
+</table>
+<div class="callout callout-warn"><p class="callout-title">注意</p>
+<p>3.5 までは、検証器のバグも DB の失敗も 422（「検証できませんでした」）になり、原因がどこにも残りませんでした。
+<strong><code>Integer.parseInt(...)</code> の <code>NumberFormatException</code> などを 422 の代わりに使っていた検証器は、<code>false</code> を返すように直してください。</strong>
+直すまでのあいだは <code>validation.internal_error = &quot;invalid&quot;</code> で 3.5 までの 422 に戻せます（原因は ERROR でログに出ます）。
+対象列の無い <code>put(rule)</code> が <code>false</code> を返しても素通りしていたのも直しました。こちらは設定では戻りません。</p>
+</div>
 <h3 id="生のエラーの形">生のエラーの形<a class="anchor" href="#生のエラーの形">#</a></h3>
 <p><code>errors(...)</code> が返すのは<strong>文言ではありません。</strong>「どの種別で落ちたか」と「そのときの設定」です。</p>
 <pre class="code"><code class="lang-java">{ <span class="h-s">"validation_type"</span>: Empty, <span class="h-s">"validation_setting"</span>: {}, <span class="h-s">"input"</span>: <span class="h-s">""</span> }
@@ -389,6 +445,135 @@ assertEquals(List.of(<span class="h-s">"required"</span>),
 <p><code>ValidationMessages</code> は <strong>static でグローバル</strong>です。テストで差し替えたら
 <code>finally</code> で <code>ValidationMessages.reset()</code> してください。
 忘れると、<strong>あとから走ったテストだけが落ちます。</strong></p>
+</div>
+<h2 id="型付きの入力input">型付きの入力（Input）<a class="anchor" href="#型付きの入力input">#</a></h2>
+<p><strong>検査と取り出しに同じ定義を使う</strong>読み方です（3.6.0）。項目を <code>InputField</code> で決め、<strong>どこから読むか</strong>を書きます。</p>
+<pre class="code"><code class="lang-java">post(<span class="h-s">"/items/{id}"</span>, context -&gt; {
+
+	InputValues <span class="h-k">in</span> = Input.of(context.request())
+		.path(ID)       <span class="h-c">// InputField.int64("id").required().min(1L)</span>
+		.json(QTY)      <span class="h-c">// InputField.int32("qty").required().range(1, 9)</span>
+		.validate();    <span class="h-c">// 違反があれば、まとめて 422</span>
+
+	context.response().json(<span class="h-s">"id"</span>, <span class="h-k">in</span>.get(ID)).json(<span class="h-s">"qty"</span>, <span class="h-k">in</span>.get(QTY));
+
+});</code></pre>
+<ul>
+<li><strong>口を混ぜません。</strong><code>bodyAll()</code> は path → query → form → json の順に上書きするので、<code>/items/1</code> に <code>{&quot;id&quot;: 9}</code> を送ると id は 9 です。<code>path(ID)</code> はパスだけを見ます</li>
+<li>違反は全部まとめて 422 です。項目名は位置つき（<code>items[2].count</code>）で、本文の形は <code>ValidationRules</code> と同じです</li>
+<li>項目は変えられない値なので、<code>static final</code> で持って使い回します。<code>in.get(...)</code> には読むときに渡したものを渡します</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>作る</th>
+<th>取り出す型</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>InputField.string(名前)</code></td>
+<td><code>String</code></td>
+</tr>
+<tr>
+<td><code>InputField.int32(名前)</code> / <code>int64(名前)</code></td>
+<td><code>Integer</code> / <code>Long</code></td>
+</tr>
+<tr>
+<td><code>InputField.decimal(名前)</code> / <code>decimal(名前, precision, scale)</code></td>
+<td><code>BigDecimal</code>（JSON の小数も double を通さず、書かれた桁のまま）</td>
+</tr>
+<tr>
+<td><code>InputField.bool(名前)</code></td>
+<td><code>Boolean</code></td>
+</tr>
+<tr>
+<td><code>InputField.object(名前, 項目...)</code></td>
+<td><code>InputValues</code>（入れ子）</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>条件</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>required()</code></td>
+<td>必須</td>
+</tr>
+<tr>
+<td><code>range(min, max)</code> / <code>min</code> / <code>max</code></td>
+<td>範囲（両端を含む。整数と小数）</td>
+</tr>
+<tr>
+<td><code>rule(ValidationRule)</code></td>
+<td>文字数・メール・enum など、既存の規則を当てる（<code>db</code> は渡らない）</td>
+</tr>
+<tr>
+<td><code>multiple()</code> / <code>count(min, max)</code></td>
+<td>一覧にする / 件数。範囲と規則は <code>multiple()</code> の前に書く</td>
+</tr>
+</tbody>
+</table>
+<p>無い値は、こう分かれます。</p>
+<table>
+<thead>
+<tr>
+<th>送ったもの</th>
+<th><code>state(field)</code></th>
+<th>任意の <code>get(field)</code></th>
+<th><code>required()</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>キーが無い</td>
+<td><code>MISSING</code></td>
+<td><code>null</code></td>
+<td>422</td>
+</tr>
+<tr>
+<td><code>null</code>（JSON）</td>
+<td><code>NULL</code></td>
+<td><code>null</code></td>
+<td>422</td>
+</tr>
+<tr>
+<td><code>&quot;&quot;</code></td>
+<td><code>BLANK</code></td>
+<td><code>null</code></td>
+<td>422</td>
+</tr>
+<tr>
+<td><code>0</code> / <code>false</code></td>
+<td><code>VALUE</code></td>
+<td><code>0</code> / <code>false</code></td>
+<td>通る</td>
+</tr>
+<tr>
+<td><code>[]</code>（<code>multiple()</code>）</td>
+<td><code>VALUE</code></td>
+<td>空の一覧</td>
+<td>422</td>
+</tr>
+<tr>
+<td>同じ名前が2つ</td>
+<td>—</td>
+<td>422（<code>multiple()</code> なら一覧）</td>
+<td>422</td>
+</tr>
+</tbody>
+</table>
+<p>任意の項目は <code>in.get(PAGE, 1)</code> と既定値つきで取ります（<code>int page = in.get(PAGE)</code> は、送られてこないと落ちます）。
+部分更新では <code>in.isSent(TITLE)</code> で「送られてきたか」を見ます。
+明細は <code>InputField.object(&quot;items&quot;, NAME, COUNT).multiple().count(1, 100)</code> です。</p>
+<div class="callout callout-note"><p class="callout-title">補足</p>
+<p><code>ValidationRules</code> の <code>decimal()</code> も同じ変換ですが、<strong><code>bodyAll()</code> に入った JSON の小数は、もう <code>Double</code> です</strong>（17 桁ほど）。
+桁を落とせない金額などは <code>Input</code> の <code>json(...)</code> で読んでください。</p>
 </div>
 <h2 id="止めるか一覧を受け取るか">止めるか、一覧を受け取るか<a class="anchor" href="#止めるか一覧を受け取るか">#</a></h2>
 <table>
@@ -446,7 +631,8 @@ List&lt;Data&gt; errors = rules.errors(<span class="h-k">null</span>, List.of(ok
 assertEquals(<span class="h-n">1</span>, errors.size());
 assertEquals(<span class="h-n">2</span>, errors.getFirst().getInt(<span class="h-s">"index"</span>), <span class="h-s">"行番号が違う"</span>);</code></pre>
 <p><strong>エラーのある行だけ</strong>返り、各行に <code>index</code> が入ります（<strong>1 始まり</strong>）。</p>
-<p><code>validate(db, list)</code> は、通らない行が1つでもあれば <code>ValidationException</code> です（例外の <code>errors()</code> は <code>{&quot;rows&quot;: [...]}</code>）。</p>
+<p><code>validate(db, list)</code> は、通らない行が1つでもあれば <code>ValidationException</code> です（例外の <code>errors()</code> は <code>{&quot;rows&quot;: [...]}</code>）。
+422 の本文は <code>{&quot;validation&quot;: {&quot;rows&quot;: [{&quot;index&quot;: 2, &quot;name&quot;: [&quot;入力してください&quot;]}]}}</code> です（3.5 までは <code>{&quot;validation&quot;: {}}</code> と空でした）。</p>
 <h2 id="ルートにかける">ルートにかける<a class="anchor" href="#ルートにかける">#</a></h2>
 <p><code>ValidationExecutor</code> を継承して <code>validate</code> だけ書きます。</p>
 <pre class="code"><code class="lang-java"><span class="h-k">private</span> <span class="h-k">class</span> Failing <span class="h-k">extends</span> ValidationExecutor {
@@ -657,8 +843,10 @@ SELECT 句や ORDER BY、LIMIT には影響されません。</p>
 			<li class="level-2"><a href="#検証は3段ある">検証は3段ある</a></li>
 			<li class="level-2"><a href="#ルールを組み立てる">ルールを組み立てる</a></li>
 			<li class="level-2"><a href="#列にまとめる">列にまとめる</a></li>
+			<li class="level-3"><a href="#検証器を自作する">検証器を自作する</a></li>
 			<li class="level-3"><a href="#生のエラーの形">生のエラーの形</a></li>
 			<li class="level-3"><a href="#文言を差し替える">文言を差し替える</a></li>
+			<li class="level-2"><a href="#型付きの入力input">型付きの入力（Input）</a></li>
 			<li class="level-2"><a href="#止めるか一覧を受け取るか">止めるか、一覧を受け取るか</a></li>
 			<li class="level-2"><a href="#登録のときだけ必須">登録のときだけ必須</a></li>
 			<li class="level-2"><a href="#複数行を検証する">複数行を検証する</a></li>

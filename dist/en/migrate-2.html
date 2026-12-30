@@ -627,7 +627,8 @@ To use a unique violation as &quot;update if it exists&quot;, catch <code>Duplic
 When you read user input with <code>getInt</code> and friends, validate it first. An exception from an unvalidated read is a 500.
 <code>paging()</code> reads <code>?page=abc</code> leniently on the framework side and gives page 1.</p>
 </blockquote>
-<p>The Optional variants such as <code>getDataOptional</code> / <code>getStringListOptional</code> still &quot;create an empty one and put it in if missing&quot;, as the name says (a value written with <code>data.getDataOptional(&quot;x&quot;).put(...)</code> stays). An existing value is not rewritten.</p>
+<p>The Optional variants such as <code>getDataOptional</code> / <code>getStringListOptional</code> still &quot;create an empty one and put it in if missing&quot;, as the name says (a value written with <code>data.getDataOptional(&quot;x&quot;).put(...)</code> stays). An existing value is not rewritten.
+Since 3.6.0 you can choose by name: <code>getOrCreateData</code> and friends create and store, <code>findData</code> and friends only read (<a href="./util">Utilities</a>).</p>
 <h3 id="web-2">Web<a class="anchor" href="#web-2">#</a></h3>
 <table>
 <thead>

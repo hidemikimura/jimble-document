@@ -264,11 +264,72 @@ assertEquals(<span class="h-s">"俺的まとめ"</span>, site.getString(<span cl
 </tr>
 </tbody>
 </table>
+<p>入れ子の <code>Data</code> と一覧は、<strong>読むだけか、無ければ作るか</strong>を名前で選びます（3.6.0 から）。</p>
+<pre class="code"><code class="lang-java"><span class="h-a">@Test</span>
+<span class="h-a">@DisplayName</span>(<span class="h-s">"D-323 find は読むだけ、getOrCreate は無ければ作って入れる"</span>)
+<span class="h-k">void</span> findReadsAndGetOrCreateWrites () {
+
+	Data data = <span class="h-k">new</span> Data();
+
+	<span class="h-c">// 読むだけ。無ければ空の Optional で、キーは増えない</span>
+	String theme = data.findData(<span class="h-s">"settings"</span>).map(s -&gt; s.getString(<span class="h-s">"theme"</span>)).orElse(<span class="h-s">"light"</span>);
+	List&lt;String&gt; tags = data.findList(<span class="h-s">"tags"</span>, String.<span class="h-k">class</span>).orElse(List.of());
+
+	assertEquals(<span class="h-s">"light"</span>, theme);
+	assertTrue(tags.isEmpty());
+	assertTrue(data.isEmpty());
+
+	<span class="h-c">// 無ければ作って入れる。書いた値は data に残る</span>
+	data.getOrCreateData(<span class="h-s">"settings"</span>).put(<span class="h-s">"theme"</span>, <span class="h-s">"dark"</span>);
+	data.getOrCreateStringList(<span class="h-s">"tags"</span>).add(<span class="h-s">"java"</span>);
+
+	assertEquals(<span class="h-s">"dark"</span>, data.findData(<span class="h-s">"settings"</span>).orElseThrow().getString(<span class="h-s">"theme"</span>));
+	assertEquals(List.of(<span class="h-s">"java"</span>), data.getStringList(<span class="h-s">"tags"</span>));
+
+}</code></pre>
+<table>
+<thead>
+<tr>
+<th>無いとき</th>
+<th>メソッド</th>
+<th>Data を書き換えるか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>空の <code>Optional</code></td>
+<td><code>findData</code> / <code>findDataList</code> / <code>findList(key, 型)</code></td>
+<td><strong>しない</strong></td>
+</tr>
+<tr>
+<td><code>null</code></td>
+<td><code>getData</code> / <code>getDataList</code> / <code>getStringList</code> など</td>
+<td><code>getData</code> / <code>getDataList</code> は、入っていた <code>Map</code> を <code>Data</code> に置き換える</td>
+</tr>
+<tr>
+<td>作って入れる</td>
+<td><code>getOrCreateData</code> / <code>getOrCreateDataList</code> / <code>getOrCreateStringList</code> など</td>
+<td>**する。**返したものはいつも元に入っている</td>
+</tr>
+<tr>
+<td>既定値・空文字</td>
+<td><code>getInt(key, 既定値)</code> など / <code>getStringOptional</code></td>
+<td>しない</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>**キーが無いのと <code>null</code> は、<code>find</code> ではどちらも空です。**分けるなら <code>containsKey(key)</code> を併せて見てください</li>
+<li><code>findData</code> / <code>findDataList</code> は、入っているのが <code>Data</code> ならそのものを返します（書けば元に届きます）。<code>Map</code> や JSON の文字だったときは<strong>書き換えられない写し</strong>です。<code>findList</code> はいつも写しです</li>
+<li><code>getOrCreate</code> は、型の違う値（<code>Map</code>・JSON の文字・数の一覧を <code>getOrCreateStringList</code> で取るなど）が入っていたら、変換したものに<strong>置き換えます</strong></li>
+<li><code>readOnlyCopy()</code>（<code>context.session().data()</code> も）では、<code>getOrCreate</code> は必ず <code>UnsupportedOperationException</code>、<code>find</code> で取ったものにも書けません</li>
+</ul>
 <div class="callout callout-trap"><p class="callout-title">落とし穴</p>
-<p><strong><code>getDataOptional</code> / <code>getStringListOptional</code> などの Optional 版は Data を書き換えます。</strong>
-名前どおり「無ければ空を作って <strong><code>put</code> してから</strong>返す」ので、<code>data.getDataOptional(&quot;x&quot;).put(...)</code> と書いた値が残ります。
-そのかわり、読んだだけでキーが増えます。JSON にして返す直前やループの中で呼ぶと、出力が変わります。
-あった値は書き換えません。<code>getStringOptional</code> は空文字を返すだけで、書き込みません。</p>
+<p><strong>前からある <code>getDataOptional</code> / <code>getStringListOptional</code> などは、名前に反して Data を書き換えます。</strong>
+<code>java.util.Optional</code> は返さず、「無ければ空を作って <strong><code>put</code> してから</strong>返す」ので、読んだだけでキーが増えます。
+JSON にして返す直前やループの中で呼ぶと、出力が変わります。動きは 3.x のあいだ変えませんが、
+新しく書くなら <code>findData</code> か <code>getOrCreateData</code> を使ってください。<code>getStringOptional</code> は空文字を返すだけで、書き込みません。
+<code>getEnumOptional</code> は <code>java.util.Optional</code> を返し、書き込みません。</p>
 </div>
 <div class="callout callout-trap"><p class="callout-title">落とし穴</p>
 <p>**「無い」と「0」が区別できません。**キーが無い・<code>null</code>・空文字のとき、<code>getString</code> は <code>null</code>、
@@ -721,8 +782,8 @@ String value = DBValue.getString(db, <span class="h-s">"last_imported_at"</span>
 <td><code>FileUtil</code> / <code>IOUtil</code>（<code>copy</code> / <code>readLines</code> の失敗は <code>UncheckedIOException</code>）/ <code>FileCharDetecter</code>（文字コード判定）</td>
 </tr>
 <tr>
-<td>スレッド</td>
-<td><code>VirtualThreadManager</code> / <code>ThreadManager</code>（<a href="./execution">実行モデル</a>）</td>
+<td>並列実行</td>
+<td><code>VirtualThreadManager</code> / <code>ThreadManager</code>（<code>submit</code> して <code>joinOrThrow</code>。<a href="./execution">実行モデル</a>）</td>
 </tr>
 <tr>
 <td>計測</td>

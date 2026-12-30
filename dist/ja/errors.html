@@ -447,7 +447,11 @@ Allow: GET
 <pre class="code"><code class="lang-java">rules.validate(db, data);   <span class="h-c">// 通らなければここで抜けて 422</span>
 </code></pre>
 <p>一覧を自分で扱いたいときは <code>errors(db, data)</code> で受け取ってください（例外にしません）。
-一覧の検査は <code>validate(db, List)</code> / <code>errors(db, List)</code> で、本文は <code>{&quot;rows&quot;: [...]}</code> です。</p>
+一覧の検査は <code>validate(db, List)</code> / <code>errors(db, List)</code> で、本文は <code>{&quot;validation&quot;: {&quot;rows&quot;: [...]}}</code> です。</p>
+<h3 id="検証器の失敗は-422-にならない">検証器の失敗は 422 にならない<a class="anchor" href="#検証器の失敗は-422-にならない">#</a></h3>
+<p>検証器の中でバグや DB の失敗が起きると、<code>ValidatorFailedException</code>（<strong>500</strong>）です（3.6.0）。
+どの項目のどの検証器かと元の例外がログに出て、応答には何も載りません。
+入力の誤りとの分け方と、3.5 までの返し方に戻す設定は <a href="./validation">検証</a> の「検証器を自作する」にあります。</p>
 <h3 id="validationexecutor-は-error-を通らない">ValidationExecutor は error を通らない<a class="anchor" href="#validationexecutor-は-error-を通らない">#</a></h3>
 <p><code>ValidationExecutor</code> は<strong>例外を投げません。</strong>
 自分をキャンセルして、後続の Executor を捨て、そのまま返します。</p>
@@ -517,6 +521,11 @@ context.response().code(<span class="h-n">422</span>);
 <td><code>ValidationException</code></td>
 <td><code>validate(...)</code> が通らなかった（<strong>422</strong>）</td>
 <td><code>HttpException</code></td>
+</tr>
+<tr>
+<td><code>ValidatorFailedException</code></td>
+<td>検証器そのものが失敗した（バグ・DB など。入力の誤りではない。3.6.0）</td>
+<td><code>RuntimeException</code></td>
 </tr>
 <tr>
 <td><code>CodeException</code></td>
@@ -639,6 +648,7 @@ context.response().code(<span class="h-n">422</span>);
 			<li class="level-2"><a href="#ログの出しかた">ログの出しかた</a></li>
 			<li class="level-2"><a href="#検証の失敗">検証の失敗</a></li>
 			<li class="level-3"><a href="#validate-は例外で返る">validate(...) は例外で返る</a></li>
+			<li class="level-3"><a href="#検証器の失敗は-422-にならない">検証器の失敗は 422 にならない</a></li>
 			<li class="level-3"><a href="#validationexecutor-は-error-を通らない">ValidationExecutor は error を通らない</a></li>
 			<li class="level-2"><a href="#枠組みが投げる例外">枠組みが投げる例外</a></li>
 			<li class="level-2"><a href="#アプリ全体で差し替えられるもの">アプリ全体で差し替えられるもの</a></li>

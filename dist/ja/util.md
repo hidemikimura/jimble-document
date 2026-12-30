@@ -33,11 +33,51 @@ DB の値は**列（`Column`）で読み書き**します。列版は**テーブ
 | `putDataTakeCare(Column, 値)` | 既存の形に合わせる（ネストが無ければ平ら） |
 | `flattenTable(Table)` / `extractTableData(Table)` | 平らにする / 取り出す。**無ければ `null`** |
 
+入れ子の `Data` と一覧は、**読むだけか、無ければ作るか**を名前で選びます（3.6.0 から）。
+
+```java
+@Test
+@DisplayName("D-323 find は読むだけ、getOrCreate は無ければ作って入れる")
+void findReadsAndGetOrCreateWrites () {
+
+	Data data = new Data();
+
+	// 読むだけ。無ければ空の Optional で、キーは増えない
+	String theme = data.findData("settings").map(s -> s.getString("theme")).orElse("light");
+	List<String> tags = data.findList("tags", String.class).orElse(List.of());
+
+	assertEquals("light", theme);
+	assertTrue(tags.isEmpty());
+	assertTrue(data.isEmpty());
+
+	// 無ければ作って入れる。書いた値は data に残る
+	data.getOrCreateData("settings").put("theme", "dark");
+	data.getOrCreateStringList("tags").add("java");
+
+	assertEquals("dark", data.findData("settings").orElseThrow().getString("theme"));
+	assertEquals(List.of("java"), data.getStringList("tags"));
+
+}
+```
+
+| 無いとき | メソッド | Data を書き換えるか |
+| --- | --- | --- |
+| 空の `Optional` | `findData` / `findDataList` / `findList(key, 型)` | **しない** |
+| `null` | `getData` / `getDataList` / `getStringList` など | `getData` / `getDataList` は、入っていた `Map` を `Data` に置き換える |
+| 作って入れる | `getOrCreateData` / `getOrCreateDataList` / `getOrCreateStringList` など | **する。**返したものはいつも元に入っている |
+| 既定値・空文字 | `getInt(key, 既定値)` など / `getStringOptional` | しない |
+
+- **キーが無いのと `null` は、`find` ではどちらも空です。**分けるなら `containsKey(key)` を併せて見てください
+- `findData` / `findDataList` は、入っているのが `Data` ならそのものを返します（書けば元に届きます）。`Map` や JSON の文字だったときは**書き換えられない写し**です。`findList` はいつも写しです
+- `getOrCreate` は、型の違う値（`Map`・JSON の文字・数の一覧を `getOrCreateStringList` で取るなど）が入っていたら、変換したものに**置き換えます**
+- `readOnlyCopy()`（`context.session().data()` も）では、`getOrCreate` は必ず `UnsupportedOperationException`、`find` で取ったものにも書けません
+
 > [!TRAP]
-> **`getDataOptional` / `getStringListOptional` などの Optional 版は Data を書き換えます。**
-> 名前どおり「無ければ空を作って **`put` してから**返す」ので、`data.getDataOptional("x").put(...)` と書いた値が残ります。
-> そのかわり、読んだだけでキーが増えます。JSON にして返す直前やループの中で呼ぶと、出力が変わります。
-> あった値は書き換えません。`getStringOptional` は空文字を返すだけで、書き込みません。
+> **前からある `getDataOptional` / `getStringListOptional` などは、名前に反して Data を書き換えます。**
+> `java.util.Optional` は返さず、「無ければ空を作って **`put` してから**返す」ので、読んだだけでキーが増えます。
+> JSON にして返す直前やループの中で呼ぶと、出力が変わります。動きは 3.x のあいだ変えませんが、
+> 新しく書くなら `findData` か `getOrCreateData` を使ってください。`getStringOptional` は空文字を返すだけで、書き込みません。
+> `getEnumOptional` は `java.util.Optional` を返し、書き込みません。
 
 > [!TRAP]
 > **「無い」と「0」が区別できません。**キーが無い・`null`・空文字のとき、`getString` は `null`、
@@ -364,7 +404,7 @@ String value = DBValue.getString(db, "last_imported_at", "");
 | 数値・パース | `Parse.parseInt` など（**失敗しても例外を投げません**） |
 | 正規表現 | `Patterns`（メール・URL・ドメイン・電話） |
 | ファイル | `FileUtil` / `IOUtil`（`copy` / `readLines` の失敗は `UncheckedIOException`）/ `FileCharDetecter`（文字コード判定） |
-| スレッド | `VirtualThreadManager` / `ThreadManager`（[実行モデル](./execution)） |
+| 並列実行 | `VirtualThreadManager` / `ThreadManager`（`submit` して `joinOrThrow`。[実行モデル](./execution)） |
 | 計測 | `StopWatch` |
 
 > [!NOTE]

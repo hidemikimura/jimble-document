@@ -227,9 +227,11 @@
 <pre class="code"><code class="lang-text">使い方: jimble &lt;コマンド&gt;
 
   new &lt;name&gt;              プロジェクトの雛形を作る
-  migrate                 未適用のマイグレーションを適用する
-  migrateCheck            当たっているかを確かめる（DB には書かない）
-  codegen &lt;source root&gt;   テーブル定義のコードを生成する（例: src/main/java）
+  migrate                 未適用のマイグレーションを適用する（DB: 書込みあり）
+  migrateCheck            当たっているかを確かめる（DB: 読取りのみ）
+  codegen &lt;source root&gt;   テーブル定義のコードを生成する（例: src/main/java。DB: 書込みあり）
+  codegenReadOnly &lt;source root&gt;
+                          いまの DB から生成する（DB: 読取りのみ。未適用があれば警告）
   version                 版を表示する
 </code></pre>
 <p>The help text prints in Japanese. What each command does:</p>
@@ -251,11 +253,15 @@
 </tr>
 <tr>
 <td><code>migrateCheck</code></td>
-<td>Check that the migrations have been applied (writes nothing)</td>
+<td>Check that the migrations have been applied (reads the DB only)</td>
 </tr>
 <tr>
 <td><code>codegen &lt;source root&gt;</code></td>
-<td>Generate the table definition code (<code>src/main/java</code>, say)</td>
+<td>Generate the table definition code (<code>src/main/java</code>, say). Writes to the DB: connecting creates the database and the framework tables if they are missing</td>
+</tr>
+<tr>
+<td><code>codegenReadOnly &lt;source root&gt;</code></td>
+<td>Generate from the DB as it is now, reading only. Warns about pending migrations (since 3.6.0; see <a href="./codegen#from-the-cli">From the CLI</a>)</td>
 </tr>
 <tr>
 <td><code>version</code></td>
@@ -279,7 +285,7 @@ Build it from the repository.</p>
 <code>codegen</code> also run as Gradle tasks (<code>./gradlew migrate</code> / <code>./gradlew codegen</code>).</p>
 </div>
 <pre class="code"><code class="lang-bash">$ jimble version
-<span class="h-k">jimble</span> 3.5.1-SNAPSHOT
+<span class="h-k">jimble</span> 3.6.1-SNAPSHOT
 </code></pre>
 <p>If you would rather not type that every time, add the <code>export</code> above to your
 <code>~/.zshrc</code>, or make a link.</p>
@@ -298,7 +304,7 @@ What runs is the copy under <code>build/install/</code>, so
 </div>
 <h3 id="using-a-jimble-you-built-yourself">Using a jimble you built yourself<a class="anchor" href="#using-a-jimble-you-built-yourself">#</a></h3>
 <p>The <code>build.gradle.kts</code> that <code>jimble new</code> writes points at <strong>the version the CLI
-was built from</strong>. If that version is not published (<code>3.5.1-SNAPSHOT</code>, say),
+was built from</strong>. If that version is not published (<code>3.6.1-SNAPSHOT</code>, say),
 <strong>publish it locally first</strong>.</p>
 <pre class="code"><code class="lang-bash"><span class="h-k">./gradlew</span> publishToMavenLocal
 <span class="h-k">./gradlew</span> -p gradle-plugin publishToMavenLocal

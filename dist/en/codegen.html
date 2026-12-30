@@ -250,7 +250,8 @@ table definition classes are built from that.</p>
 <div class="callout callout-note"><p class="callout-title">Note</p>
 <p><strong>Commit the generated code to the repository.</strong> Otherwise you cannot build in
 an environment with no DB.
-<code>codegenCheck</code> in CI watches for drift.</p>
+<code>migrateAndCodegenCheck</code> in CI watches for drift
+(<a href="#checking-that-the-generated-code-is-current">Checking that the generated code is current</a>).</p>
 </div>
 <h2 id="migrations">Migrations<a class="anchor" href="#migrations">#</a></h2>
 <p>Put your SQL in <code>conf/migration/&lt;folder name&gt;/</code>.</p>
@@ -746,8 +747,78 @@ To write through the accessor, add <code>stringtype=unspecified</code> to the co
 <div class="callout callout-trap"><p class="callout-title">Trap</p>
 <p><strong><code>tinyint</code> is <code>boolean</code> no matter what width you gave it.</strong> If you are storing
 something other than 0/1 in a <code>tinyint(4)</code>, make it a <code>smallint</code>.
-<strong><code>decimal</code> becomes <code>double</code></strong>, so it is a poor fit for money.</p>
+<strong><code>decimal</code> / <code>numeric</code> become <code>double</code> by default</strong>, which is a poor fit for money.
+Use <code>codegen.exact_types = true</code>, below.</p>
 </div>
+<h3 id="exact-decimals-and-null-exact_types">Exact decimals and NULL (exact_types)<a class="anchor" href="#exact-decimals-and-null-exact_types">#</a></h3>
+<p>With <code>codegen.exact_types = true</code>, the generated types do not lose values (since 3.6.0; the default is <code>false</code>).
+<strong>Applications made with <code>jimble new</code> start with <code>true</code>.</strong></p>
+<pre class="code"><code class="lang-conf">codegen {
+	<span class="h-k">package</span>     = <span class="h-s">"db"</span>
+	exact_types = <span class="h-k">true</span>
+}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Column</th>
+<th><code>false</code> (default)</th>
+<th><code>true</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>decimal</code> / <code>numeric</code> (NOT NULL)</td>
+<td><code>double</code></td>
+<td><code>java.math.BigDecimal</code> (digits and scale as in the DB)</td>
+</tr>
+<tr>
+<td><code>decimal</code> / <code>numeric</code> (nullable)</td>
+<td><code>double</code>; NULL reads as <code>0.0</code></td>
+<td><code>BigDecimal</code>; NULL reads as <code>null</code></td>
+</tr>
+<tr>
+<td>Integers, <code>double</code>, booleans (nullable)</td>
+<td><code>int</code> / <code>long</code> / <code>double</code> / <code>boolean</code>; NULL reads as <code>0</code> / <code>false</code></td>
+<td><code>Integer</code> / <code>Long</code> / <code>Double</code> / <code>Boolean</code>; NULL reads as <code>null</code></td>
+</tr>
+<tr>
+<td>Integers, <code>double</code>, booleans (NOT NULL)</td>
+<td>primitive</td>
+<td>the same</td>
+</tr>
+<tr>
+<td><code>float</code> / <code>real</code> / <code>double</code></td>
+<td><code>double</code></td>
+<td>the same (they are binary fractions to begin with)</td>
+</tr>
+</tbody>
+</table>
+<p>A <code>double</code> cannot hold <code>9007199254740993.00</code> (it becomes <code>9007199254740992</code>). A <code>BigDecimal</code> can.</p>
+<p><strong>A <code>null</code> from an accessor means one of two things</strong>: the SQL value is NULL, or the column was not selected. <code>contains…()</code> tells them apart.</p>
+<pre class="code"><code class="lang-java">Long decidedBy = request.decidedBy();       <span class="h-c">// null for NULL, and null when not selected</span>
+request.containsDecidedBy();                <span class="h-c">// true when selected (even if NULL)</span>
+request.containsKey(Request.decided_by);    <span class="h-c">// the same</span>
+</code></pre>
+<p>A NOT NULL column that was not selected still reads as <code>0</code> / <code>false</code> (<code>0</code> for <code>BigDecimal</code>), as before.</p>
+<ul>
+<li>The setter of a <code>BigDecimal</code> column takes only <code>BigDecimal</code>. Nullable numbers and booleans get two setters, one that takes <code>null</code> and one that takes the primitive, so <code>qty(5)</code> still compiles</li>
+<li>Of the <code>Column</code> types, only decimals change, to <code>BigDecimal.class</code>. <code>clazz()</code> of a nullable number stays <code>int.class</code> and so on (<code>isNullable()</code> says whether it can be NULL), so <code>sql.value_check</code> behaves the same</li>
+<li>Column defaults keep their scale, as <code>new BigDecimal(&quot;0.00&quot;)</code>. When the default of a decimal or a nullable number is an expression such as a function call, <code>null</code> (the DB decides) is written instead of <code>0</code></li>
+<li><strong>JSON output keeps the digits</strong> (<code>&quot;price&quot;:9007199254740993.00</code>). <strong>A decimal read from JSON into <code>Data</code> is a <code>Double</code></strong>, so take long values as a string (<code>&quot;9007199254740993.00&quot;</code>), or read them into a record with a <code>BigDecimal</code> component through <code>Dson.decodes(json, type)</code></li>
+<li><code>NaN</code> in a PostgreSQL <code>numeric</code> cannot become a <code>BigDecimal</code>, so reading it throws <code>DataConversionException</code>. <code>bigint unsigned</code> is still a <code>long</code> (reading a value beyond <code>long</code> throws)</li>
+</ul>
+<h4 id="moving-an-existing-application">Moving an existing application<a class="anchor" href="#moving-an-existing-application">#</a></h4>
+<p>Leave the key out and the generated code does not change by a single byte. To move:</p>
+<ol>
+<li>Add <code>codegen { exact_types = true }</code> and run <code>./gradlew codegen</code>. The schema class comment now says <code>codegen.exact_types = true</code>, so you can tell which mode produced it</li>
+<li>Fix the compile errors: <code>double price = row.price()</code> → <code>BigDecimal</code>, <code>.price(10.5)</code> → <code>.price(new BigDecimal(&quot;10.50&quot;))</code></li>
+<li><strong>Look for code that still compiles, too.</strong> <code>int qty = row.qty()</code> on a nullable column throws <code>NullPointerException</code> when it is NULL.
+Compare <code>BigDecimal</code> with <code>compareTo</code>, not <code>equals</code> (<code>1.0</code> and <code>1.00</code> are not <code>equals</code>). Check places that use <code>var</code> as well</li>
+<li>Commit the generated code and check it with <code>codegenCheckReadOnly</code></li>
+</ol>
+<p>Your own classes that extend an accessor (<code>class RateData extends AbstractRateData&lt;RateData&gt;</code>) are left alone by <code>codegen</code> as long as they live outside <code>db/</code>.
+<code>examples/approval-data</code> uses this mode.</p>
 <h3 id="on-postgresql">On PostgreSQL<a class="anchor" href="#on-postgresql">#</a></h3>
 <p>Write <code>db.xxx.product = postgresql</code> and <strong>the same <code>./gradlew codegen</code> works</strong>
 (<a href="./db">Using the DB</a>). Only the reading side changes; the shape of the
@@ -795,6 +866,61 @@ tables&quot; and deleting the generated code would hide the cause.</p>
 <div class="callout callout-note"><p class="callout-title">Note</p>
 <p>Wildcards do not work (you cannot write <code>mq_*</code>). List them one by one.</p>
 </div>
+<h2 id="checking-that-the-generated-code-is-current">Checking that the generated code is current<a class="anchor" href="#checking-that-the-generated-code-is-current">#</a></h2>
+<p>This compares the committed code with the schema of a database. <strong>There are two routes, depending on whether the DB is written to</strong> (since 3.6.0).</p>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th>What it does</th>
+<th>DB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>codegenCheckReadOnly</code></td>
+<td>Compare with <strong>the DB as it is now</strong></td>
+<td>read only</td>
+</tr>
+<tr>
+<td><code>migrateAndCodegenCheck</code></td>
+<td>Apply the pending migrations, then compare</td>
+<td><strong>writes</strong></td>
+</tr>
+<tr>
+<td><code>codegenCheck</code></td>
+<td>Same as <code>migrateAndCodegenCheck</code>. The name used up to 3.5; its behavior has not changed</td>
+<td><strong>writes</strong></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>A throwaway DB in CI</strong>: <code>migrateAndCodegenCheck</code>. It compares with the result of applying all the committed SQL</li>
+<li><strong>A DB you share, or one close to production</strong>: <code>codegenCheckReadOnly</code></li>
+</ul>
+<p><code>codegenCheckReadOnly</code> does more than skip <code>migrate</code>: it also avoids the writes that used to happen behind connecting.</p>
+<ul>
+<li>It does not create a missing database (<code>create_database_sql</code> is not run; it says the database is missing and fails)</li>
+<li>It does not create the framework tables (<code>db_lock</code>, <code>db_value</code> and so on)</li>
+<li>It makes the connection (session) read only, so the DB refuses anything that tries to write</li>
+<li>It writes files only under <code>build/codegen-check-readonly/</code>. Neither the committed code nor your own sources change</li>
+</ul>
+<p>Pending migrations do not stop it. It warns with their count and names, and reports the comparison with the DB as it is now.
+<strong>To fail when migrations are pending, run <code>migrateCheck</code></strong> next to it (also read only).</p>
+<pre class="code"><code class="lang-text">blog_example: マイグレーションがそろっていません（未適用 1 件・余分 0 件・ハッシュ違い 0 件）。いまの DB のまま生成します。未適用: 003_add_tag.sql
+</code></pre>
+<blockquote>
+<p>In English: &quot;blog_example: the migrations are not in step (1 pending, 0 extra, 0 with a different hash). Generating from the DB as it is. Pending: 003_add_tag.sql&quot;</p>
+</blockquote>
+<div class="callout callout-trap"><p class="callout-title">Trap</p>
+<p><strong>In a multi-module application, the local default lets <code>compileJava</code> of a module you depend on bring in <code>migrate</code>.</strong>
+<code>codegenCheckReadOnly</code> fails before anything starts if a task that writes to the DB would run with it.
+Add <code>-Pjimble.autoGenerate=false</code>.</p>
+</div>
+<div class="callout callout-note"><p class="callout-title">Note</p>
+<p>Read only is a mark on the connection. Connect to the DB directly, not through something that hands the same connection to other clients, such as PgBouncer in transaction mode.
+The surest protection is to connect as a user that only has read privileges.</p>
+</div>
 <h2 id="configuration">Configuration<a class="anchor" href="#configuration">#</a></h2>
 <pre class="code"><code class="lang-conf">migration {
 	on_startup            = <span class="h-s">"auto"</span>   <span class="h-c"># auto | true | false. auto applies them everywhere but locally</span>
@@ -806,6 +932,7 @@ tables&quot; and deleting the generated code would hide the cause.</p>
 codegen {
 	<span class="h-k">package</span>        = <span class="h-s">"db"</span>
 	exclude_tables = []
+	exact_types    = <span class="h-k">false</span>   <span class="h-c"># BigDecimal for decimals, boxed types for nullable numbers and booleans (since 3.6.0)</span>
 }
 </code></pre>
 <h2 id="from-the-cli">From the CLI<a class="anchor" href="#from-the-cli">#</a></h2>
@@ -813,7 +940,36 @@ codegen {
 <pre class="code"><code class="lang-bash">java -cp app.jar io.jimble.db.cli.JimbleDbCli migrate
 java -cp app.jar io.jimble.db.cli.JimbleDbCli migrateCheck
 java -cp app.jar io.jimble.db.cli.JimbleDbCli codegen src/main/java
+java -cp app.jar io.jimble.db.cli.JimbleDbCli codegenReadOnly build/generated-check
 </code></pre>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>DB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>migrate</code></td>
+<td>writes</td>
+</tr>
+<tr>
+<td><code>migrateCheck</code></td>
+<td>read only</td>
+</tr>
+<tr>
+<td><code>codegen</code></td>
+<td><strong>writes</strong> (it applies no migrations, but connecting creates the database and the framework tables if they are missing)</td>
+</tr>
+<tr>
+<td><code>codegenReadOnly</code></td>
+<td>read only; warns about pending migrations (since 3.6.0)</td>
+</tr>
+</tbody>
+</table>
+<p>Up to 3.5, <code>migrateCheck</code> did not create the migration tables, but connecting still created the database and the framework tables (<code>db_lock</code> and so on).
+Since 3.6.0 it creates nothing. <strong>If the database does not exist, it fails instead of creating it.</strong></p>
 <p>The options for <code>migrate</code> and <code>migrateCheck</code> are in
 <a href="#applying-to-databases-lined-up-side-by-side">Applying to databases lined up side by side</a>.</p>
 <p>Both the configuration and the SQL are looked up <strong>from the classpath</strong>.
@@ -845,8 +1001,10 @@ The Gradle tasks are listed in <a href="./gradle">the Gradle plugins</a>.</p>
 			<li class="level-2"><a href="#code-generation">Code generation</a></li>
 			<li class="level-3"><a href="#sharing-generated-code-across-databases-with-the-same-tables">Sharing generated code across databases with the same tables</a></li>
 			<li class="level-3"><a href="#type-mapping">Type mapping</a></li>
+			<li class="level-3"><a href="#exact-decimals-and-null-exact_types">Exact decimals and NULL (exact_types)</a></li>
 			<li class="level-3"><a href="#on-postgresql">On PostgreSQL</a></li>
 			<li class="level-3"><a href="#tables-that-are-not-generated">Tables that are not generated</a></li>
+			<li class="level-2"><a href="#checking-that-the-generated-code-is-current">Checking that the generated code is current</a></li>
 			<li class="level-2"><a href="#configuration">Configuration</a></li>
 			<li class="level-2"><a href="#from-the-cli">From the CLI</a></li>
 		</ul>

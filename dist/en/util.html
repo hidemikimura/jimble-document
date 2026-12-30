@@ -264,13 +264,72 @@ assertEquals(<span class="h-s">"俺的まとめ"</span>, site.getString(<span cl
 </tr>
 </tbody>
 </table>
+<p>For a nested <code>Data</code> or a list, the name says <strong>whether you only read or create it when missing</strong> (since 3.6.0).</p>
+<pre class="code"><code class="lang-java"><span class="h-a">@Test</span>
+<span class="h-a">@DisplayName</span>(<span class="h-s">"D-323 find は読むだけ、getOrCreate は無ければ作って入れる"</span>)
+<span class="h-k">void</span> findReadsAndGetOrCreateWrites () {
+
+	Data data = <span class="h-k">new</span> Data();
+
+	<span class="h-c">// 読むだけ。無ければ空の Optional で、キーは増えない</span>
+	String theme = data.findData(<span class="h-s">"settings"</span>).map(s -&gt; s.getString(<span class="h-s">"theme"</span>)).orElse(<span class="h-s">"light"</span>);
+	List&lt;String&gt; tags = data.findList(<span class="h-s">"tags"</span>, String.<span class="h-k">class</span>).orElse(List.of());
+
+	assertEquals(<span class="h-s">"light"</span>, theme);
+	assertTrue(tags.isEmpty());
+	assertTrue(data.isEmpty());
+
+	<span class="h-c">// 無ければ作って入れる。書いた値は data に残る</span>
+	data.getOrCreateData(<span class="h-s">"settings"</span>).put(<span class="h-s">"theme"</span>, <span class="h-s">"dark"</span>);
+	data.getOrCreateStringList(<span class="h-s">"tags"</span>).add(<span class="h-s">"java"</span>);
+
+	assertEquals(<span class="h-s">"dark"</span>, data.findData(<span class="h-s">"settings"</span>).orElseThrow().getString(<span class="h-s">"theme"</span>));
+	assertEquals(List.of(<span class="h-s">"java"</span>), data.getStringList(<span class="h-s">"tags"</span>));
+
+}</code></pre>
+<table>
+<thead>
+<tr>
+<th>When it is missing</th>
+<th>Methods</th>
+<th>Does it change the Data?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>An empty <code>Optional</code></td>
+<td><code>findData</code> / <code>findDataList</code> / <code>findList(key, type)</code></td>
+<td><strong>No</strong></td>
+</tr>
+<tr>
+<td><code>null</code></td>
+<td><code>getData</code> / <code>getDataList</code> / <code>getStringList</code> and so on</td>
+<td><code>getData</code> / <code>getDataList</code> replace a stored <code>Map</code> with a <code>Data</code></td>
+</tr>
+<tr>
+<td>Created and stored</td>
+<td><code>getOrCreateData</code> / <code>getOrCreateDataList</code> / <code>getOrCreateStringList</code> and so on</td>
+<td><strong>Yes.</strong> What you get back is always what is stored</td>
+</tr>
+<tr>
+<td>A default or an empty string</td>
+<td><code>getInt(key, default)</code> and so on / <code>getStringOptional</code></td>
+<td>No</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong><code>find</code> returns empty both for a missing key and for <code>null</code>.</strong> To tell them apart, also check <code>containsKey(key)</code></li>
+<li><code>findData</code> / <code>findDataList</code> return the stored object itself when it is a <code>Data</code> (writes reach the original). For a <code>Map</code> or JSON text you get <strong>a copy that cannot be changed</strong>. <code>findList</code> always returns such a copy</li>
+<li><code>getOrCreate</code> <strong>replaces</strong> a stored value of a different type (a <code>Map</code>, JSON text, a list of numbers through <code>getOrCreateStringList</code>) with the converted one</li>
+<li>On a <code>readOnlyCopy()</code> (<code>context.session().data()</code> included), <code>getOrCreate</code> always throws <code>UnsupportedOperationException</code>, and what <code>find</code> returns cannot be written to either</li>
+</ul>
 <div class="callout callout-trap"><p class="callout-title">Trap</p>
-<p><strong>The Optional variants — <code>getDataOptional</code>, <code>getStringListOptional</code> and the rest — write to the Data.</strong>
-As the name says, when the key is missing they <strong>create an empty value, <code>put</code> it</strong> and then return it,
-so a value written with <code>data.getDataOptional(&quot;x&quot;).put(...)</code> stays.
-The price is that reading alone adds keys. Call one just before serialising to JSON, or inside a loop,
-and the output changes. A value that is already there is not rewritten.
-<code>getStringOptional</code> just returns an empty string and does not write.</p>
+<p><strong>The older <code>getDataOptional</code>, <code>getStringListOptional</code> and the rest change the Data, despite the name.</strong>
+They do not return a <code>java.util.Optional</code>; when the key is missing they create an empty value, <strong><code>put</code> it</strong> and return it, so reading alone adds keys.
+Call one just before serialising to JSON, or inside a loop, and the output changes. Their behaviour stays as it is throughout 3.x,
+but in new code use <code>findData</code> or <code>getOrCreateData</code>. <code>getStringOptional</code> just returns an empty string and does not write.
+<code>getEnumOptional</code> returns a <code>java.util.Optional</code> and does not write.</p>
 </div>
 <div class="callout callout-trap"><p class="callout-title">Trap</p>
 <p><strong>You cannot tell &quot;missing&quot; from &quot;0&quot;.</strong> When the key is missing, <code>null</code> or blank, <code>getString</code> returns <code>null</code>,
@@ -726,8 +785,8 @@ The cache is per process, so <strong>a <code>set</code> on another machine never
 <td><code>FileUtil</code> / <code>IOUtil</code> (a failure in <code>copy</code> / <code>readLines</code> is an <code>UncheckedIOException</code>) / <code>FileCharDetecter</code> (character encoding detection)</td>
 </tr>
 <tr>
-<td>Threads</td>
-<td><code>VirtualThreadManager</code> / <code>ThreadManager</code> (<a href="./execution">Execution model</a>)</td>
+<td>Parallel work</td>
+<td><code>VirtualThreadManager</code> / <code>ThreadManager</code> (<code>submit</code>, then <code>joinOrThrow</code>; <a href="./execution">Execution model</a>)</td>
 </tr>
 <tr>
 <td>Measurement</td>

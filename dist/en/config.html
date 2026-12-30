@@ -313,7 +313,7 @@ this.</p>
 </code></pre>
 <h2 id="every-key">Every key<a class="anchor" href="#every-key">#</a></h2>
 <p><strong>Everything jimble reads is here.</strong> A key that is not in this list is a key jimble does
-not read — a typo is silently ignored. The values shown are the <strong>defaults</strong>, so leave out
+not read — a mistake is <a href="#catching-mistakes-at-startup">reported at startup</a>. The values shown are the <strong>defaults</strong>, so leave out
 anything you are not changing.</p>
 <div class="callout callout-note"><p class="callout-title">Note</p>
 <p><strong>Durations and sizes carry their unit in the value</strong> (<code>30m</code>, <code>200ms</code>, <code>10MiB</code>).
@@ -335,6 +335,8 @@ when you compare against a default.</p>
 	idle_timeout         = <span class="h-n">60s</span>      <span class="h-c"># how long a connection doing nothing is kept</span>
 	compression          = <span class="h-k">true</span>     <span class="h-c"># gzip text responses (1KB and up)</span>
 	trust_proxy          = <span class="h-k">false</span>    <span class="h-c"># false until it sits behind a load balancer (see below)</span>
+	trusted_proxies      = []       <span class="h-c"># proxies to trust (IP / CIDR). Write it when there are two or more hops</span>
+	client_ip_header     = <span class="h-s">""</span>       <span class="h-c"># header that carries the client IP (e.g. CF-Connecting-IP)</span>
 	access_log           = <span class="h-k">true</span>     <span class="h-c"># turning it off is faster, and leaves no trace</span>
 	bot_access_log       = <span class="h-k">true</span>     <span class="h-c"># keep bot access logs separate</span>
 	access_log_mask      = []       <span class="h-c"># extra query names whose values the access log hides (token etc. are hidden anyway)</span>
@@ -349,6 +351,10 @@ when you compare against a default.</p>
 
 metrics {
 	enabled = <span class="h-k">true</span>                  <span class="h-c"># whether to record metrics</span>
+}
+
+validation {
+	internal_error = <span class="h-s">"throw"</span>        <span class="h-c"># a validator itself failed: throw = 500 / invalid = 422 (as up to 3.5)</span>
 }
 
 router {
@@ -399,7 +405,7 @@ assets {
 
 template {
 	<span class="h-k">package</span>      = <span class="h-s">"gg.jte.generated.precompiled"</span>   <span class="h-c"># output of precompilation</span>
-	content_type = <span class="h-s">"text/html; charset=utf-8"</span>
+	content_type = <span class="h-s">"Html"</span>                           <span class="h-c"># Html | Plain (how jte escapes; not the Content-Type of the response)</span>
 	json_fallback = <span class="h-k">false</span>   <span class="h-c"># when a view() page is asked for Accept: application/json, return the template's data as JSON</span>
 }
 
@@ -511,7 +517,7 @@ hash {
 
 rate_limit {
 	enabled = <span class="h-k">true</span>
-	store   = <span class="h-s">"db"</span>     <span class="h-c"># db | memory | redis</span>
+	store   = <span class="h-s">"memory"</span> <span class="h-c"># memory | redis | db</span>
 }
 
 altcha {
@@ -640,7 +646,7 @@ db {
 }
 
 db_sticky {
-	use = <span class="h-k">false</span>   <span class="h-c"># after a write, send reads in the same request to the write side</span>
+	use = <span class="h-k">true</span>    <span class="h-c"># after a write, send reads in the same request to the write side</span>
 }
 
 log {
@@ -664,6 +670,7 @@ migration {
 codegen {
 	<span class="h-k">package</span>        = <span class="h-s">"db"</span>   <span class="h-c"># package the generated code goes in</span>
 	exclude_tables = []     <span class="h-c"># tables left out of code generation</span>
+	exact_types    = <span class="h-k">false</span>  <span class="h-c"># BigDecimal for decimals, boxed types for nullable numbers and booleans (since 3.6.0)</span>
 }
 
 mq {
@@ -712,7 +719,7 @@ batch {
 
 batch_manager {
 	enabled  = <span class="h-k">false</span>                    <span class="h-c"># an empty user or password means no screen at all</span>
-	path     = <span class="h-s">"/batch-manager"</span>
+	path     = <span class="h-s">"/jimble/batch/manager"</span>
 	realm    = <span class="h-s">"jimble batch manager"</span>
 	username = ${?BATCH_MANAGER_USER}
 	password = ${?BATCH_MANAGER_PASSWORD}
@@ -737,14 +744,93 @@ mcp {
 	instructions    = <span class="h-s">""</span>          <span class="h-c"># instructions for the model (returned by server/discover)</span>
 	page_size       = <span class="h-n">100</span>         <span class="h-c"># rows per page in listings</span>
 	allowed_origins = []          <span class="h-c"># allowed origins</span>
+	validate_input  = <span class="h-k">true</span>        <span class="h-c"># check arguments against inputSchema before the tool runs</span>
+	validate_output = warn        <span class="h-c"># check results against outputSchema (off / warn / error; unset: warn locally, off elsewhere)</span>
+	strict_schema   = <span class="h-k">false</span>       <span class="h-c"># fail registration when a declared condition has no effect (false: WARN only)</span>
+	exact_decimals  = <span class="h-k">false</span>       <span class="h-c"># keep decimals as written (BigDecimal) instead of Double</span>
 }
 
 jimble {
+	conf_check           = <span class="h-s">"warn"</span>   <span class="h-c"># on a mistake in the configuration: warn | error (stops startup) | off (since 3.6.0)</span>
+	app_keys             = []       <span class="h-c"># keys of your app (["shop"] etc.). Once written, undeclared top-level keys are mistakes too. When absent, only near-misses are reported (since 3.6.0)</span>
 	io.buffer_size       = <span class="h-n">64KiB</span>    <span class="h-c"># chunk size when sending files and streams / cap for buffering JSON</span>
 	read_only_container  = <span class="h-k">false</span>    <span class="h-c"># running in a container you cannot write to</span>
 
 	<span class="h-c"># server.port also takes -Djimble.server.port=8080 (the system property wins)</span>
 }
+</code></pre>
+<h2 id="catching-mistakes-at-startup">Catching mistakes at startup<a class="anchor" href="#catching-mistakes-at-startup">#</a></h2>
+<p><strong>Unknown keys, wrong types and missing units are reported at startup, with the place and the fix</strong> (since 3.6.0).
+Until then, <code>server.prt = 12345</code> was silently ignored and the server ran on the default port 9000.</p>
+<pre class="code"><code class="lang-text">設定を確かめてください（1 件）:
+  - server.prt: 知らないキーです（書いても効きません）。port ではありませんか（application.conf:3）。綴りを直すか、使っていなければ消してください
+</code></pre>
+<table>
+<thead>
+<tr>
+<th><code>jimble.conf_check</code></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>warn</code> (default)</td>
+<td>Logs a WARN and carries on. Upgrading never stops an app</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td>Throws, listing every mistake at once. <strong>New projects use this</strong></td>
+</tr>
+<tr>
+<td><code>off</code></td>
+<td>Does not check</td>
+</tr>
+</tbody>
+</table>
+<p><code>JimbleServer.start</code> checks the web, DB and common keys by itself. <strong>If you use batches, MQ or MCP, pass their schemas yourself</strong>
+(the classpath is never scanned). Put it at the top of <code>Bootstrap</code>, so it runs before the database connection.</p>
+<pre class="code"><code class="lang-java">ConfCheck.enforce(WebConfSchema.schema(), BatchConfSchema.schema(), MqConfSchema.schema());
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Schema</th>
+<th>Keys</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>UtilConfSchema</code> (always included)</td>
+<td><code>jimble</code> <code>metrics</code> <code>paging</code> <code>cipher</code> <code>hash</code> <code>mail</code> <code>async</code></td>
+</tr>
+<tr>
+<td><code>DbConfSchema</code></td>
+<td><code>db</code> <code>redis</code> <code>migration</code> <code>codegen</code> <code>cache</code> <code>sql</code> <code>sql_cache</code> <code>log</code> <code>db_sticky</code></td>
+</tr>
+<tr>
+<td><code>WebConfSchema</code> (includes the DB schema)</td>
+<td><code>server</code> <code>cookie</code> <code>session</code> <code>auth</code> and so on</td>
+</tr>
+<tr>
+<td><code>BatchConfSchema</code> / <code>MqConfSchema</code></td>
+<td><code>batch</code> <code>scheduler</code> / <code>mq</code></td>
+</tr>
+<tr>
+<td><code>BatchManagerConfSchema</code> / <code>McpConfSchema</code></td>
+<td><code>batch_manager</code> / <code>mcp</code></td>
+</tr>
+</tbody>
+</table>
+<p>If keys of a module you did not pass are present (<code>mq { ... }</code>), they are reported as &quot;not checked&quot;.</p>
+<p><strong>Your own keys are not refused.</strong> Top-level names such as <code>shop { ... }</code> are yours; only near-misses of jimble's names, like <code>sever</code>, are pointed out.
+Declare <code>jimble.app_keys = [&quot;shop&quot;]</code> and undeclared top-level keys become mistakes too, so <code>sever { ... }</code> also stops startup under <code>error</code>.
+If you add keys inside jimble's names, such as <code>server.my_option</code>, list them there as well.</p>
+<p><strong>Values are never printed</strong> — only the key, the file name and the line.</p>
+<h3 id="reading-the-list-from-a-program">Reading the list from a program<a class="anchor" href="#reading-the-list-from-a-program">#</a></h3>
+<p>Keys, types, defaults and whether they are secret come from the same definition.</p>
+<pre class="code"><code class="lang-java">WebConfSchema.schema().toData()         <span class="h-c">// the list of keys</span>
+WebConfSchema.schema().toJsonSchema()   <span class="h-c">// JSON Schema for editors</span>
+ConfCheck.inspect(Conf.conf(), WebConfSchema.schema()).toData()   <span class="h-c">// the result of the check (no exception, no log)</span>
 </code></pre>
 <h2 id="connecting-to-a-redis-cluster">Connecting to a Redis Cluster<a class="anchor" href="#connecting-to-a-redis-cluster">#</a></h2>
 <p><strong>Writing <code>redis.cluster.nodes</code> connects to a Redis Cluster</strong> (since 2.7.12).
@@ -845,6 +931,8 @@ Put <code>cookie { secure = false }</code> in your local <code>application.conf<
 			<li class="level-2"><a href="#do-not-write-secrets-in-the-file">Do not write secrets in the file</a></li>
 			<li class="level-2"><a href="#comments-are--or-">Comments are # or //</a></li>
 			<li class="level-2"><a href="#every-key">Every key</a></li>
+			<li class="level-2"><a href="#catching-mistakes-at-startup">Catching mistakes at startup</a></li>
+			<li class="level-3"><a href="#reading-the-list-from-a-program">Reading the list from a program</a></li>
 			<li class="level-2"><a href="#connecting-to-a-redis-cluster">Connecting to a Redis Cluster</a></li>
 			<li class="level-2"><a href="#cipherkey-and-authmfasecret_key-are-different-keys">cipher.key and auth.mfa.secret_key are different keys</a></li>
 			<li class="level-2"><a href="#trust_proxy-is-false-by-default">trust_proxy is false by default</a></li>

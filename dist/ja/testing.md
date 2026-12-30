@@ -13,7 +13,7 @@ Content-Type まで通しで確かめられます。注釈はありません。J
 
 ```kotlin
 dependencies {
-	testImplementation("io.jimble:jimble-test:3.5.0")   // jimble-web と同じ版
+	testImplementation("io.jimble:jimble-test:3.6.0")   // jimble-web と同じ版
 
 	testImplementation(platform("org.junit:junit-bom:6.1.3"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -39,6 +39,7 @@ tasks.withType<Test>().configureEach {
 | SQL の本数を確かめる | `SqlCount.atMost(3, () -> ...)` |
 | 表を空にする | `TestDb.named("app_test", db).truncate("post")` |
 | 設定を差し替える | `TestConf.with("...")` |
+| 用意したものをまとめて片付ける | `TestFixture.open(it -> { ... })` |
 
 `io.jimble.test` は **preview** です。使われ方を見て形を直すので、
 [互換の約束](./versioning)の対象外です。
@@ -209,26 +210,22 @@ db {
 ### 立ち上げる
 
 ```java
+/* 用意したものを、逆の順にまとめて片付ける */
+@AutoClose
+private static TestFixture fixture;
+
+private static TestServer server;
+
 @BeforeAll
 static void startServer () {
 
 	Conf.reload();
 
-	// 本番の入口と同じものを呼ぶ（Migration.install と DBUtil.load が入っている）
-	Bootstrap.load();
-
-	server = TestServer.start(new FormsApp());
-
-}
-
-@AfterAll
-static void stopServer () {
-
-	if (server != null) {
-		server.close();
-	}
-
-	DBUtil.stop();
+	fixture = TestFixture.open(it -> {
+		// 本番の入口と同じ手順（書いた順に走り、閉じるときに DB も止まる）
+		it.startup(Bootstrap.STARTUP);
+		server = it.server(new FormsApp());
+	});
 
 }
 ```
@@ -240,8 +237,23 @@ static void stopServer () {
 3. `DBUtil.load(...)` — 接続する
 4. `TestServer.start(app)`
 
-**サーバーを閉じてから `DBUtil.stop()` です。**
-`@AutoClose` は `@AfterAll` のあとに閉じるので、DB を使うテストでは `@AfterAll` に2つ並べます。
+2 と 3 は、アプリの起動の手順（[`Startup`](./execution)）に書いてあるものをそのまま使います。
+
+`TestFixture` は、**ここから用意したものだけ**を、用意した順の逆に片付けます（サーバーを閉じてから DB を止める、も守られます）。
+
+| 用意するもの | 書き方 | 片付け |
+| --- | --- | --- |
+| 設定 | `it.conf("...")` | 前の設定に戻す |
+| 起動の手順 | `it.startup(Bootstrap.STARTUP)` | 手順に書いた片付けを走らせる |
+| サーバー | `it.server(new App())` | 止める |
+| メール | `it.mail()`（送らずに溜めた一覧が返る） | 前の送り先に戻す |
+| トレース | `it.tracer(...)` | 前のものに戻す |
+| ほかに差し替えるもの | `it.swap("名前", AppClock::replace, 値)` | 前のものに戻す |
+| 自分で用意したもの | `it.own("名前", 片付け)` | 渡した片付けを走らせる |
+
+- 用意の途中で失敗したら、そこまでを片付けて元の例外を投げます。片付けが1つ失敗しても残りを片付け、失敗はどれも残します（suppressed）
+- **同時に開けるのは1つです。**入れ子や、並べて走らせたテストからの2つ目は例外になります
+- **もとからあるものには触りません。**よそで繋いだ DB は止めず、表も空にしません
 
 ### 表を空にする
 

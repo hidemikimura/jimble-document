@@ -248,7 +248,7 @@
 </table>
 <div class="callout callout-note"><p class="callout-title">補足</p>
 <p>**生成物はリポジトリにコミットします。**そうしないと、DB の無い環境でビルドできません。
-ずれていないかは CI で <code>codegenCheck</code> が見ます。</p>
+ずれていないかは CI で <code>migrateAndCodegenCheck</code> が見ます（<a href="#生成物がずれていないか確かめる">生成物がずれていないか確かめる</a>）。</p>
 </div>
 <h2 id="マイグレーション">マイグレーション<a class="anchor" href="#マイグレーション">#</a></h2>
 <p><code>conf/migration/&lt;フォルダ名&gt;/</code> に SQL を置きます。</p>
@@ -683,8 +683,78 @@ java -cp app.jar io.jimble.db.cli.JimbleDbCli migrateCheck --migration-dir shop
 <div class="callout callout-trap"><p class="callout-title">落とし穴</p>
 <p><strong><code>tinyint</code> は桁数に関係なく <code>boolean</code></strong> です。<code>tinyint(4)</code> に 0/1 以外を入れているなら
 <code>smallint</code> にしてください。
-<strong><code>decimal</code> は <code>double</code></strong> になるので、金額の計算には向きません。</p>
+<strong><code>decimal</code> / <code>numeric</code> は、既定では <code>double</code></strong> になるので、金額の計算には向きません。
+次の <code>codegen.exact_types = true</code> を使ってください。</p>
 </div>
+<h3 id="正確な小数と-nullexact_types">正確な小数と NULL（exact_types）<a class="anchor" href="#正確な小数と-nullexact_types">#</a></h3>
+<p><code>codegen.exact_types = true</code> にすると、値を失わない型で生成します（3.6.0 から。既定は <code>false</code>）。
+<strong><code>jimble new</code> で作ったアプリは、はじめから <code>true</code> です。</strong></p>
+<pre class="code"><code class="lang-conf">codegen {
+	<span class="h-k">package</span>     = <span class="h-s">"db"</span>
+	exact_types = <span class="h-k">true</span>
+}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>列</th>
+<th><code>false</code>（既定）</th>
+<th><code>true</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>decimal</code> / <code>numeric</code>（NOT NULL）</td>
+<td><code>double</code></td>
+<td><code>java.math.BigDecimal</code>（桁とスケールは DB のまま）</td>
+</tr>
+<tr>
+<td><code>decimal</code> / <code>numeric</code>（NULL 可）</td>
+<td><code>double</code>。NULL は <code>0.0</code></td>
+<td><code>BigDecimal</code>。NULL は <code>null</code></td>
+</tr>
+<tr>
+<td>整数・<code>double</code>・真偽（NULL 可）</td>
+<td><code>int</code> / <code>long</code> / <code>double</code> / <code>boolean</code>。NULL は <code>0</code> / <code>false</code></td>
+<td><code>Integer</code> / <code>Long</code> / <code>Double</code> / <code>Boolean</code>。NULL は <code>null</code></td>
+</tr>
+<tr>
+<td>整数・<code>double</code>・真偽（NOT NULL）</td>
+<td>primitive</td>
+<td>同じ</td>
+</tr>
+<tr>
+<td><code>float</code> / <code>real</code> / <code>double</code></td>
+<td><code>double</code></td>
+<td>同じ（もともと2進の小数です）</td>
+</tr>
+</tbody>
+</table>
+<p><code>double</code> は <code>9007199254740993.00</code> を正しく持てません（<code>9007199254740992</code> になります）。<code>BigDecimal</code> なら変わりません。</p>
+<p>**アクセサの <code>null</code> には2つの意味があります。**SQL の NULL と、その列を引いていないことです。<code>contains〜()</code> で見分けます。</p>
+<pre class="code"><code class="lang-java">Long decidedBy = request.decidedBy();       <span class="h-c">// NULL でも、引いていなくても null</span>
+request.containsDecidedBy();                <span class="h-c">// 引いていれば true（NULL でも true）</span>
+request.containsKey(Request.decided_by);    <span class="h-c">// 同じ</span>
+</code></pre>
+<p>NOT NULL の列を引いていないときは、これまでどおり <code>0</code> / <code>false</code>（<code>BigDecimal</code> は <code>0</code>）です。</p>
+<ul>
+<li>書くメソッドは、<code>BigDecimal</code> の列は <code>BigDecimal</code> だけを受けます。NULL 可の数値と真偽は <code>null</code> を渡せる形と primitive の形の両方があり、<code>qty(5)</code> はそのまま書けます</li>
+<li><code>Column</code> の型は、小数だけが <code>BigDecimal.class</code> に変わります。NULL 可の数値の <code>clazz()</code> は <code>int.class</code> などのまま（NULL 可かは <code>isNullable()</code>）なので、<code>sql.value_check</code> の動きは変わりません</li>
+<li>列の既定値は <code>new BigDecimal(&quot;0.00&quot;)</code> のようにスケールごと写します。NULL 可の数値と小数の列で、既定値が関数などの式なら <code>0</code> ではなく <code>null</code>（DB が決める）と書きます</li>
+<li><strong>JSON へは桁のまま出ます</strong>（<code>&quot;price&quot;:9007199254740993.00</code>）。<strong>JSON から <code>Data</code> に読んだ小数は <code>Double</code></strong> なので、桁の多い値は文字（<code>&quot;9007199254740993.00&quot;</code>）で受けるか、<code>BigDecimal</code> の項目を持つ record に <code>Dson.decodes(json, 型)</code> で読んでください</li>
+<li>PostgreSQL の <code>numeric</code> の <code>NaN</code> は <code>BigDecimal</code> にできないので、読むと <code>DataConversionException</code> です。<code>bigint unsigned</code> は、これまでどおり <code>long</code> です（<code>long</code> を超える値は読むと例外）</li>
+</ul>
+<h4 id="移るとき">移るとき<a class="anchor" href="#移るとき">#</a></h4>
+<p>いまあるアプリは、書かなければ生成物が1バイトも変わりません。移るなら次の順です。</p>
+<ol>
+<li><code>codegen { exact_types = true }</code> を足して <code>./gradlew codegen</code>。スキーマクラスのコメントに <code>codegen.exact_types = true</code> が入り、どちらで作ったかが分かります</li>
+<li>コンパイルエラーになったところを直す。<code>double price = row.price()</code> → <code>BigDecimal</code>、<code>.price(10.5)</code> → <code>.price(new BigDecimal(&quot;10.50&quot;))</code></li>
+<li>**コンパイルが通ってしまうところも探す。**NULL 可の列を <code>int qty = row.qty()</code> と受けていると、NULL のとき <code>NullPointerException</code> になります。
+<code>BigDecimal</code> を比べるのは <code>equals</code> ではなく <code>compareTo</code>（<code>1.0</code> と <code>1.00</code> は <code>equals</code> で違います）。<code>var</code> で受けているところも見てください</li>
+<li>生成物をコミットして、<code>codegenCheckReadOnly</code> で確かめる</li>
+</ol>
+<p>アクセサを継いだ自分のクラス（<code>class RateData extends AbstractRateData&lt;RateData&gt;</code>）は、<code>db/</code> の外に置いてあれば <code>codegen</code> は触りません。
+使っている例は <code>examples/approval-data</code> にあります。</p>
 <h3 id="postgresql-のとき">PostgreSQL のとき<a class="anchor" href="#postgresql-のとき">#</a></h3>
 <p><code>db.xxx.product = postgresql</code> を書いておけば、<strong>同じ <code>./gradlew codegen</code> が動きます</strong>
 （<a href="./db">DB を使う</a>）。読み方だけが変わり、生成されるクラスの形は同じです。</p>
@@ -730,6 +800,58 @@ java -cp app.jar io.jimble.db.cli.JimbleDbCli migrateCheck --migration-dir shop
 <div class="callout callout-note"><p class="callout-title">補足</p>
 <p>ワイルドカードは使えません（<code>mq_*</code> とは書けません）。1つずつ並べてください。</p>
 </div>
+<h2 id="生成物がずれていないか確かめる">生成物がずれていないか確かめる<a class="anchor" href="#生成物がずれていないか確かめる">#</a></h2>
+<p>コミットした生成物と DB のスキーマを比べます。<strong>DB へ書き込むかで、2つに分かれています</strong>（3.6.0 から）。</p>
+<table>
+<thead>
+<tr>
+<th>タスク</th>
+<th>すること</th>
+<th>DB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>codegenCheckReadOnly</code></td>
+<td><strong>いまの DB</strong> と比べる</td>
+<td>読取りのみ</td>
+</tr>
+<tr>
+<td><code>migrateAndCodegenCheck</code></td>
+<td>未適用のマイグレーションを当ててから比べる</td>
+<td><strong>書込みあり</strong></td>
+</tr>
+<tr>
+<td><code>codegenCheck</code></td>
+<td><code>migrateAndCodegenCheck</code> と同じ。3.5 までの名前で、動きは変えていません</td>
+<td><strong>書込みあり</strong></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>CI の使い捨ての DB</strong>：<code>migrateAndCodegenCheck</code>。コミットした SQL を全部当てた形と比べます</li>
+<li><strong>ほかの人と共有する DB・本番に近い DB</strong>：<code>codegenCheckReadOnly</code></li>
+</ul>
+<p><code>codegenCheckReadOnly</code> は、<code>migrate</code> を呼ばないだけではなく、つなぐときに裏でしていた書込みもしません。</p>
+<ul>
+<li>データベースが無くても作りません（<code>create_database_sql</code> を流さず、無いことを言って失敗します）</li>
+<li>管理の表（<code>db_lock</code> / <code>db_value</code> など）を作りません</li>
+<li>接続（セッション）を読取り専用にします。何かが書こうとしても、DB が断ります</li>
+<li>作るのは <code>build/codegen-check-readonly/</code> の下だけです。コミットした生成物も手書きのソースも変えません</li>
+</ul>
+<p>未適用のマイグレーションがあっても止まらず、件数と名前を警告して、いまの DB と比べた結果を出します。
+<strong>そろっているかで落としたいなら <code>migrateCheck</code></strong> を並べてください（こちらも読取りのみです）。</p>
+<pre class="code"><code class="lang-text">blog_example: マイグレーションがそろっていません（未適用 1 件・余分 0 件・ハッシュ違い 0 件）。いまの DB のまま生成します。未適用: 003_add_tag.sql
+</code></pre>
+<div class="callout callout-trap"><p class="callout-title">落とし穴</p>
+<p><strong>複数モジュールのアプリでは、ローカルの既定だと、依存するモジュールの <code>compileJava</code> が <code>migrate</code> を連れてきます。</strong>
+<code>codegenCheckReadOnly</code> は、DB へ書き込むタスクが一緒に走るなら、何も始める前に失敗します。
+<code>-Pjimble.autoGenerate=false</code> を付けてください。</p>
+</div>
+<div class="callout callout-note"><p class="callout-title">補足</p>
+<p>読取り専用は接続に付ける印なので、PgBouncer のトランザクションモードのように接続をほかの利用者と使い回すものは通さず、DB に直接つないでください。
+いちばん確かなのは、読む権限だけの利用者でつなぐことです。</p>
+</div>
 <h2 id="設定">設定<a class="anchor" href="#設定">#</a></h2>
 <pre class="code"><code class="lang-conf">migration {
 	on_startup            = <span class="h-s">"auto"</span>   <span class="h-c"># auto | true | false。auto はローカル以外で当てる</span>
@@ -741,6 +863,7 @@ java -cp app.jar io.jimble.db.cli.JimbleDbCli migrateCheck --migration-dir shop
 codegen {
 	<span class="h-k">package</span>        = <span class="h-s">"db"</span>
 	exclude_tables = []
+	exact_types    = <span class="h-k">false</span>   <span class="h-c"># decimal を BigDecimal、null を許す数値と真偽を boxed 型にするか（3.6.0 から）</span>
 }
 </code></pre>
 <h2 id="cli-から">CLI から<a class="anchor" href="#cli-から">#</a></h2>
@@ -748,7 +871,36 @@ codegen {
 <pre class="code"><code class="lang-bash">java -cp app.jar io.jimble.db.cli.JimbleDbCli migrate
 java -cp app.jar io.jimble.db.cli.JimbleDbCli migrateCheck
 java -cp app.jar io.jimble.db.cli.JimbleDbCli codegen src/main/java
+java -cp app.jar io.jimble.db.cli.JimbleDbCli codegenReadOnly build/generated-check
 </code></pre>
+<table>
+<thead>
+<tr>
+<th>コマンド</th>
+<th>DB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>migrate</code></td>
+<td>書込みあり</td>
+</tr>
+<tr>
+<td><code>migrateCheck</code></td>
+<td>読取りのみ</td>
+</tr>
+<tr>
+<td><code>codegen</code></td>
+<td><strong>書込みあり</strong>（マイグレーションは当てませんが、つなぐときに、無ければデータベースと管理の表を作ります）</td>
+</tr>
+<tr>
+<td><code>codegenReadOnly</code></td>
+<td>読取りのみ。未適用があれば警告する（3.6.0 から）</td>
+</tr>
+</tbody>
+</table>
+<p><code>migrateCheck</code> は、3.5 まではマイグレーションの表は作らないものの、つなぐときにデータベースと管理の表（<code>db_lock</code> など）を作っていました。
+3.6.0 からは何も作りません。<strong>データベースが無ければ、作らずに失敗します。</strong></p>
 <p><code>migrate</code>・<code>migrateCheck</code> に付けられるオプションは <a href="#並べた-db-に当てる">並べた DB に当てる</a> を見てください。</p>
 <p>設定も SQL も<strong>クラスパスから</strong>探します。
 Gradle のタスクは <a href="./gradle">Gradle プラグイン</a> にまとめてあります。</p>
@@ -779,8 +931,10 @@ Gradle のタスクは <a href="./gradle">Gradle プラグイン</a> にまと�
 			<li class="level-2"><a href="#コード生成">コード生成</a></li>
 			<li class="level-3"><a href="#同じ作りの-db-で生成コードを共有する">同じ作りの DB で生成コードを共有する</a></li>
 			<li class="level-3"><a href="#型の対応">型の対応</a></li>
+			<li class="level-3"><a href="#正確な小数と-nullexact_types">正確な小数と NULL（exact_types）</a></li>
 			<li class="level-3"><a href="#postgresql-のとき">PostgreSQL のとき</a></li>
 			<li class="level-3"><a href="#生成しないテーブル">生成しないテーブル</a></li>
+			<li class="level-2"><a href="#生成物がずれていないか確かめる">生成物がずれていないか確かめる</a></li>
 			<li class="level-2"><a href="#設定">設定</a></li>
 			<li class="level-2"><a href="#cli-から">CLI から</a></li>
 		</ul>

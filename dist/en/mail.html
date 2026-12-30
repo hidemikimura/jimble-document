@@ -278,7 +278,7 @@ If user input goes into the HTML, escape it in the template (jte) first.</p>
 </ul>
 <pre class="code"><code class="lang-java"><span class="h-k">public</span> MqStatus execute (DB db, Data row) {
 
-	Data data = row.getDataOptional(<span class="h-s">"data"</span>);
+	Data data = row.findData(<span class="h-s">"data"</span>).orElseGet(Data::<span class="h-k">new</span>);
 
 	<span class="h-k">try</span> {
 		Mailer.send(<span class="h-k">new</span> MailMessage()

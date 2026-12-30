@@ -227,9 +227,11 @@
 <pre class="code"><code class="lang-text">使い方: jimble &lt;コマンド&gt;
 
   new &lt;name&gt;              プロジェクトの雛形を作る
-  migrate                 未適用のマイグレーションを適用する
-  migrateCheck            当たっているかを確かめる（DB には書かない）
-  codegen &lt;ソースルート&gt;   テーブル定義のコードを生成する（例: src/main/java）
+  migrate                 未適用のマイグレーションを適用する（DB: 書込みあり）
+  migrateCheck            当たっているかを確かめる（DB: 読取りのみ）
+  codegen &lt;ソースルート&gt;   テーブル定義のコードを生成する（例: src/main/java。DB: 書込みあり）
+  codegenReadOnly &lt;ソースルート&gt;
+                          いまの DB から生成する（DB: 読取りのみ。未適用があれば警告）
   version                 版を表示する
 </code></pre>
 <h2 id="入れる">入れる<a class="anchor" href="#入れる">#</a></h2>
@@ -248,7 +250,7 @@
 <code>migrate</code> と <code>codegen</code> は Gradle のタスク（<code>./gradlew migrate</code> / <code>./gradlew codegen</code>）でも走ります。</p>
 </div>
 <pre class="code"><code class="lang-bash">$ jimble version
-<span class="h-k">jimble</span> 3.5.1-SNAPSHOT
+<span class="h-k">jimble</span> 3.6.1-SNAPSHOT
 </code></pre>
 <p>毎回書きたくなければ、<code>~/.zshrc</code> に上の <code>export</code> を足すか、リンクを張ってください。</p>
 <pre class="code"><code class="lang-bash">ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
@@ -266,7 +268,7 @@
 </div>
 <h3 id="手元でビルドした-jimble-を使うとき">手元でビルドした jimble を使うとき<a class="anchor" href="#手元でビルドした-jimble-を使うとき">#</a></h3>
 <p><code>jimble new</code> が作る <code>build.gradle.kts</code> は、<strong>CLI をビルドした版</strong>を参照します。
-公開していない版（<code>3.5.1-SNAPSHOT</code> など）なら、<strong>先にローカルへ publish</strong>してください。</p>
+公開していない版（<code>3.6.1-SNAPSHOT</code> など）なら、<strong>先にローカルへ publish</strong>してください。</p>
 <pre class="code"><code class="lang-bash"><span class="h-k">./gradlew</span> publishToMavenLocal
 <span class="h-k">./gradlew</span> -p gradle-plugin publishToMavenLocal
 </code></pre>
@@ -343,6 +345,8 @@ CI や本番で Gradle が使えないところでは、jar をクラスパス�
 </div>
 <p>並べた DB に当てるオプション（<code>--data-source</code>・<code>--migration-dir</code>・<code>--parallel</code>・<code>--keep-going</code>）と、
 当たっているかを確かめる <code>migrateCheck</code> は <a href="./codegen#並べた-db-に当てる">並べた DB に当てる</a> を見てください。</p>
+<p><code>codegen</code> は、マイグレーションは当てませんが、つなぐときに、無ければデータベースと管理の表を作ります。
+<strong>DB に何も書かずに生成したいときは <code>codegenReadOnly</code></strong> です（3.6.0 から。<a href="./codegen#cli-から">CLI から</a>）。</p>
 <h2 id="版を確認する">版を確認する<a class="anchor" href="#版を確認する">#</a></h2>
 <pre class="code"><code class="lang-bash"><span class="h-k">jimble</span> version
 </code></pre>

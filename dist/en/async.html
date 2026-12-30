@@ -287,6 +287,8 @@ list.loadedSize()     <span class="h-c">// only the count already held</span>
 </code></pre>
 <p><code>toString()</code> does not trigger a load either. <strong>One log line must not fire SQL down
 every branch of the tree</strong>, and it does not.</p>
+<p>Taking an <code>AsyncData</code> out of its parent with <code>findData(key)</code> or <code>getData(key)</code> does not load it either; touching its contents does.
+Taking an <code>AsyncList</code> out with <code>findDataList</code> / <code>getDataList</code> does load it, because the elements are checked.</p>
 <p><code>hashCode()</code> / <code>equals()</code> look at nothing but <code>hashKey()</code>. <strong>Comparing two of them
 fires no SQL.</strong></p>
 <h2 id="when-a-load-fails">When a load fails<a class="anchor" href="#when-a-load-fails">#</a></h2>

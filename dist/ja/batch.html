@@ -526,7 +526,7 @@ java -cp app.jar ... class=com.example.ArchiveBatch data_source=shop_b
 		BatchResult result = BatchExecutor.start(args);       <span class="h-c">// 4. 実行</span>
 
 		DBUtil.stop();
-		System.exit(result == BatchResult.completed ? <span class="h-n">0</span> : <span class="h-n">1</span>);
+		System.exit(result.exitCode(ExitCodePolicy.completed_only));
 
 	}
 
@@ -535,8 +535,93 @@ java -cp app.jar ... class=com.example.ArchiveBatch data_source=shop_b
 <pre class="code"><code class="lang-bash">java -Djimble.env=prod -cp app.jar blog.BlogBatch class=blog.batch.PostCleanupBatch days=30
 </code></pre>
 <p><code>key=value</code> の形で渡したものが <code>args.cliArgs</code> に入ります。
-環境は <code>-Djimble.env</code> で決めます（<code>env=</code> を渡しても環境は変わらず、いまの環境と違えば止まります）。
-終了コードは <code>completed</code> のときだけ 0 にします。<code>isExecuted()</code> は「走ったか」で、失敗（<code>error</code>）や中断（<code>canceled</code>）でも <code>true</code> です。</p>
+環境は <code>-Djimble.env</code> で決めます（<code>env=</code> を渡しても環境は変わらず、いまの環境と違えば止まります）。</p>
+<h3 id="終了コード">終了コード<a class="anchor" href="#終了コード">#</a></h3>
+<p>終了コードは <code>result.exitCode(...)</code> に<strong>方針を渡して</strong>決めます（3.6.0 から）。0 か 1 です。</p>
+<table>
+<thead>
+<tr>
+<th>結果</th>
+<th><code>isExecuted()</code></th>
+<th><code>isSuccess()</code></th>
+<th><code>completed_only</code></th>
+<th><code>allow_skipped</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>completed</code></td>
+<td>true</td>
+<td><strong>true</strong></td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td>true</td>
+<td>false</td>
+<td>1</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>canceled</code></td>
+<td>true</td>
+<td>false</td>
+<td>1</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>skipped_disabled</code>（マスタで無効）</td>
+<td>false</td>
+<td>false</td>
+<td>1</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td><code>skipped_concurrent</code>（同時実行数の上限）</td>
+<td>false</td>
+<td>false</td>
+<td>1</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td><code>skipped_all_stopped</code>（全バッチ停止）</td>
+<td>false</td>
+<td>false</td>
+<td>1</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td><code>skipped_not_registered</code>（登録されていない）</td>
+<td>false</td>
+<td>false</td>
+<td>1</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>skipped_no_master</code>（マスタに無い）</td>
+<td>false</td>
+<td>false</td>
+<td>1</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>invalid_args</code>（引数が足りない）</td>
+<td>false</td>
+<td>false</td>
+<td>1</td>
+<td>1</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>迷ったら <code>ExitCodePolicy.completed_only</code>。走らなかったことにも、cron や監視が気づけます</li>
+<li>運用で止めているだけのスキップで通知を鳴らしたくなければ <code>allow_skipped</code>。
+登録し忘れ・<code>class=</code> の綴り違い・引数の誤りは、待っても走らないので 0 にしません</li>
+<li><strong><code>isExecuted()</code> で決めないでください。</strong>「走ったか」なので、失敗（<code>error</code>）や中断（<code>canceled</code>）でも <code>true</code> です（<code>jimbleCheck</code> の J305）</li>
+<li>結果ごとに違うコードを返したいなら、<code>switch (result)</code> で自分で決めます</li>
+</ul>
+<p>3.5 までの <code>result == BatchResult.completed ? 0 : 1</code> も、<code>completed_only</code> と同じ結果なのでそのままで動きます。</p>
 <p>cron で回すなら <code>DbScheduler</code> を入口にした常駐プロセスを別に立てます。</p>
 <h2 id="管理画面">管理画面<a class="anchor" href="#管理画面">#</a></h2>
 <p><code>jimble-batch-manager</code> を入れると、Web からバッチの一覧・実行・中断・履歴が見られます。</p>
@@ -586,6 +671,7 @@ java -cp app.jar ... class=com.example.ArchiveBatch data_source=shop_b
 			<li class="level-3"><a href="#データソースごとに回す">データソースごとに回す</a></li>
 			<li class="level-2"><a href="#二重起動">二重起動</a></li>
 			<li class="level-2"><a href="#単体で走らせる">単体で走らせる</a></li>
+			<li class="level-3"><a href="#終了コード">終了コード</a></li>
 			<li class="level-2"><a href="#管理画面">管理画面</a></li>
 		</ul>
 	</nav>

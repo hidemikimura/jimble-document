@@ -283,6 +283,10 @@
 <td><code>integer()</code> / <code>integer(min, max)</code> / <code>integerMin</code> / <code>integerMax</code> / <code>number()</code> / <code>number(min, max)</code> / <code>numberMin</code> / <code>numberMax</code></td>
 </tr>
 <tr>
+<td>Typed numbers (3.6.0)</td>
+<td><code>int32()</code> / <code>int32(min, max)</code> / <code>int64()</code> / <code>int64(min, max)</code> / <code>decimal()</code> / <code>decimal(precision, scale[, min, max])</code></td>
+</tr>
+<tr>
 <td>Format</td>
 <td><code>bool()</code> / <code>email()</code> / <code>url()</code> / <code>domain()</code> / <code>date()</code> / <code>date(format)</code> / <code>regex(regex)</code> / <code>enumType(Class)</code></td>
 </tr>
@@ -300,10 +304,16 @@
 </tr>
 <tr>
 <td>Number of values</td>
-<td><code>single()</code> (3.2.0)</td>
+<td><code>single()</code> (3.2.0) / <code>multiple()</code> (3.6.0)</td>
 </tr>
 </tbody>
 </table>
+<div class="callout callout-note"><p class="callout-title">Note</p>
+<p><strong><code>integer()</code> accepts the whole range of a long.</strong> <code>&quot;2147483648&quot;</code> passes, and then <code>getInt</code> fails (500).
+Use <strong><code>int32()</code></strong> for a field you read with <code>getInt</code>, <code>int64()</code> for <code>getLong</code> and <code>decimal()</code> for <code>getBigDecimal</code> (3.6.0).
+A value that passes can always be read by the matching getter. All three include <code>single()</code>; add <code>multiple()</code> after them to take a list.
+To fix where the value is read from as well, see &quot;Typed input&quot; below.</p>
+</div>
 <div class="callout callout-note"><p class="callout-title">Note</p>
 <p><strong>Everything other than <code>empty()</code> lets empty through.</strong>
 <code>textLengthMax(100)</code> means &quot;at most 100 characters, if there is a value&quot;;
@@ -361,8 +371,54 @@ Data messages = ValidationMessages.toMessages(errors);</code></pre>
 <li><strong>A field that was not sent fails only the rules with <code>empty()</code> (<code>required()</code>) in them.</strong> Other rules do not look at it</li>
 <li>A rule with <code>insertRequired()</code> means &quot;required on insert; on update, checked only when sent&quot; (see &quot;Required only on insert&quot; below)</li>
 <li>When an array arrives for one column, every element is run through</li>
-<li><code>put(rule)</code> (with no column) lets you write cross-field checks that belong to no single field</li>
+<li><code>put(rule)</code> (with no column) lets you write cross-field checks that belong to no single field. Say which column is wrong with <code>InvalidInputException</code> (see &quot;Writing your own validator&quot;); otherwise the field name is <code>unknown</code></li>
 </ul>
+<h3 id="writing-your-own-validator">Writing your own validator<a class="anchor" href="#writing-your-own-validator">#</a></h3>
+<p><code>custom(...)</code> returns <strong><code>false</code> when the input is wrong</strong>. To give a reason or a column, throw <code>InvalidInputException</code> (3.6.0). Its message goes into the 422 body as it is.</p>
+<pre class="code"><code class="lang-java">rules.put(<span class="h-k">new</span> ValidationRule().custom((db, req, insert, value) -&gt; {
+	<span class="h-k">if</span> (req.getInt(<span class="h-s">"start"</span>) &gt;= req.getInt(<span class="h-s">"end"</span>)) {
+		<span class="h-k">throw</span> <span class="h-k">new</span> InvalidInputException(Event.end, <span class="h-s">"The end must be after the start"</span>);
+	}
+	<span class="h-k">return</span> <span class="h-k">true</span>;
+}));
+</code></pre>
+<p><strong>No other exception counts as wrong input</strong> (3.6.0).</p>
+<table>
+<thead>
+<tr>
+<th>What the validator produced</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>false</code> / <code>InvalidInputException</code></td>
+<td>422</td>
+</tr>
+<tr>
+<td><code>DataConversionException</code> (<code>req.getInt(...)</code> and friends could not read <strong>a value of this request</strong>)</td>
+<td>422 (an error on that field)</td>
+</tr>
+<tr>
+<td><code>ValidationException</code> (it ran another <code>rules.validate(...)</code>)</td>
+<td>422 (the inner errors are merged)</td>
+</tr>
+<tr>
+<td>Any other <code>HttpException</code> (403 and so on)</td>
+<td>Passed through</td>
+</tr>
+<tr>
+<td>Anything else (a bug in the validator, a database failure, a <code>DataConversionException</code> from a database row)</td>
+<td><strong>500</strong>. <code>ValidatorFailedException</code> carries the field, the validator and the original exception, and is logged with the execution id</td>
+</tr>
+</tbody>
+</table>
+<div class="callout callout-warn"><p class="callout-title">Careful</p>
+<p>Up to 3.5, a bug in a validator or a database failure became a 422 (&quot;検証できませんでした&quot;) and the cause was lost.
+<strong>If a validator relied on an exception such as <code>NumberFormatException</code> from <code>Integer.parseInt(...)</code> to produce a 422, make it return <code>false</code>.</strong>
+Until then, <code>validation.internal_error = &quot;invalid&quot;</code> brings back the 422 of 3.5 (the cause is logged at ERROR).
+A <code>put(rule)</code> without a target column also used to pass even when it returned <code>false</code>. That is fixed too, and the setting does not bring it back.</p>
+</div>
 <h3 id="the-raw-shape-of-an-error">The raw shape of an error<a class="anchor" href="#the-raw-shape-of-an-error">#</a></h3>
 <p>What <code>errors(...)</code> returns is <strong>not wording.</strong> It is which kind of check failed, and the settings it failed against.</p>
 <pre class="code"><code class="lang-java">{ <span class="h-s">"validation_type"</span>: Empty, <span class="h-s">"validation_setting"</span>: {}, <span class="h-s">"input"</span>: <span class="h-s">""</span> }
@@ -389,6 +445,135 @@ assertEquals(List.of(<span class="h-s">"required"</span>),
 <p><code>ValidationMessages</code> is <strong>static and global</strong>. If you swap it in a test,
 call <code>ValidationMessages.reset()</code> in a <code>finally</code>.
 Forget, and <strong>the tests that run afterwards are the ones that fail.</strong></p>
+</div>
+<h2 id="typed-input-input">Typed input (Input)<a class="anchor" href="#typed-input-input">#</a></h2>
+<p><strong>One definition for both checking and reading</strong> (3.6.0). Describe each field with <code>InputField</code>, and say <strong>where it is read from</strong>.</p>
+<pre class="code"><code class="lang-java">post(<span class="h-s">"/items/{id}"</span>, context -&gt; {
+
+	InputValues <span class="h-k">in</span> = Input.of(context.request())
+		.path(ID)       <span class="h-c">// InputField.int64("id").required().min(1L)</span>
+		.json(QTY)      <span class="h-c">// InputField.int32("qty").required().range(1, 9)</span>
+		.validate();    <span class="h-c">// 違反があれば、まとめて 422</span>
+
+	context.response().json(<span class="h-s">"id"</span>, <span class="h-k">in</span>.get(ID)).json(<span class="h-s">"qty"</span>, <span class="h-k">in</span>.get(QTY));
+
+});</code></pre>
+<ul>
+<li><strong>Sources are not mixed.</strong> <code>bodyAll()</code> overwrites in the order path → query → form → json, so sending <code>{&quot;id&quot;: 9}</code> to <code>/items/1</code> makes the id 9. <code>path(ID)</code> looks at the path only</li>
+<li>All violations come back together in one 422. Field names carry their position (<code>items[2].count</code>), and the body has the same shape as with <code>ValidationRules</code></li>
+<li>A field is an immutable value: keep it in a <code>static final</code> and reuse it. Pass <code>in.get(...)</code> the same instance you read with</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Create</th>
+<th>Type you get</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>InputField.string(name)</code></td>
+<td><code>String</code></td>
+</tr>
+<tr>
+<td><code>InputField.int32(name)</code> / <code>int64(name)</code></td>
+<td><code>Integer</code> / <code>Long</code></td>
+</tr>
+<tr>
+<td><code>InputField.decimal(name)</code> / <code>decimal(name, precision, scale)</code></td>
+<td><code>BigDecimal</code> (JSON decimals keep the digits as written, without going through double)</td>
+</tr>
+<tr>
+<td><code>InputField.bool(name)</code></td>
+<td><code>Boolean</code></td>
+</tr>
+<tr>
+<td><code>InputField.object(name, fields...)</code></td>
+<td><code>InputValues</code> (nested)</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Condition</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>required()</code></td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>range(min, max)</code> / <code>min</code> / <code>max</code></td>
+<td>Range, both ends included (integers and decimals)</td>
+</tr>
+<tr>
+<td><code>rule(ValidationRule)</code></td>
+<td>Apply existing rules such as length, email or enum (no <code>db</code> is passed)</td>
+</tr>
+<tr>
+<td><code>multiple()</code> / <code>count(min, max)</code></td>
+<td>A list / how many. Write ranges and rules before <code>multiple()</code></td>
+</tr>
+</tbody>
+</table>
+<p>Absent values are told apart like this.</p>
+<table>
+<thead>
+<tr>
+<th>Sent</th>
+<th><code>state(field)</code></th>
+<th><code>get(field)</code> when optional</th>
+<th>With <code>required()</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No key</td>
+<td><code>MISSING</code></td>
+<td><code>null</code></td>
+<td>422</td>
+</tr>
+<tr>
+<td><code>null</code> (JSON)</td>
+<td><code>NULL</code></td>
+<td><code>null</code></td>
+<td>422</td>
+</tr>
+<tr>
+<td><code>&quot;&quot;</code></td>
+<td><code>BLANK</code></td>
+<td><code>null</code></td>
+<td>422</td>
+</tr>
+<tr>
+<td><code>0</code> / <code>false</code></td>
+<td><code>VALUE</code></td>
+<td><code>0</code> / <code>false</code></td>
+<td>Passes</td>
+</tr>
+<tr>
+<td><code>[]</code> (<code>multiple()</code>)</td>
+<td><code>VALUE</code></td>
+<td>An empty list</td>
+<td>422</td>
+</tr>
+<tr>
+<td>The same name twice</td>
+<td>—</td>
+<td>422 (a list with <code>multiple()</code>)</td>
+<td>422</td>
+</tr>
+</tbody>
+</table>
+<p>Read an optional field with a default, <code>in.get(PAGE, 1)</code> (<code>int page = in.get(PAGE)</code> fails when it was not sent).
+For partial updates, <code>in.isSent(TITLE)</code> says whether it was sent.
+Line items are <code>InputField.object(&quot;items&quot;, NAME, COUNT).multiple().count(1, 100)</code>.</p>
+<div class="callout callout-note"><p class="callout-title">Note</p>
+<p><code>decimal()</code> in <code>ValidationRules</code> uses the same conversion, but <strong>a JSON decimal in <code>bodyAll()</code> is already a <code>Double</code></strong> (about 17 digits).
+Read amounts that must not lose digits with <code>json(...)</code> of <code>Input</code>.</p>
 </div>
 <h2 id="stop-or-take-the-list">Stop, or take the list<a class="anchor" href="#stop-or-take-the-list">#</a></h2>
 <table>
@@ -446,7 +631,8 @@ List&lt;Data&gt; errors = rules.errors(<span class="h-k">null</span>, List.of(ok
 assertEquals(<span class="h-n">1</span>, errors.size());
 assertEquals(<span class="h-n">2</span>, errors.getFirst().getInt(<span class="h-s">"index"</span>), <span class="h-s">"行番号が違う"</span>);</code></pre>
 <p><strong>Only the rows with errors</strong> come back, and each one carries an <code>index</code> (<strong>1-based</strong>).</p>
-<p><code>validate(db, list)</code> throws <code>ValidationException</code> if even one row fails (the exception's <code>errors()</code> is <code>{&quot;rows&quot;: [...]}</code>).</p>
+<p><code>validate(db, list)</code> throws <code>ValidationException</code> if even one row fails (the exception's <code>errors()</code> is <code>{&quot;rows&quot;: [...]}</code>).
+The 422 body is <code>{&quot;validation&quot;: {&quot;rows&quot;: [{&quot;index&quot;: 2, &quot;name&quot;: [&quot;入力してください&quot;]}]}}</code> (up to 3.5 it was an empty <code>{&quot;validation&quot;: {}}</code>).</p>
 <h2 id="applying-it-to-a-route">Applying it to a route<a class="anchor" href="#applying-it-to-a-route">#</a></h2>
 <p>Extend <code>ValidationExecutor</code> and write nothing but <code>validate</code>.</p>
 <pre class="code"><code class="lang-java"><span class="h-k">private</span> <span class="h-k">class</span> Failing <span class="h-k">extends</span> ValidationExecutor {
@@ -657,8 +843,10 @@ cap it yourself around the <code>paging(...)</code> call.</p>
 			<li class="level-2"><a href="#validation-comes-in-three-levels">Validation comes in three levels</a></li>
 			<li class="level-2"><a href="#building-a-rule">Building a rule</a></li>
 			<li class="level-2"><a href="#binding-rules-to-columns">Binding rules to columns</a></li>
+			<li class="level-3"><a href="#writing-your-own-validator">Writing your own validator</a></li>
 			<li class="level-3"><a href="#the-raw-shape-of-an-error">The raw shape of an error</a></li>
 			<li class="level-3"><a href="#swapping-the-wording">Swapping the wording</a></li>
+			<li class="level-2"><a href="#typed-input-input">Typed input (Input)</a></li>
 			<li class="level-2"><a href="#stop-or-take-the-list">Stop, or take the list</a></li>
 			<li class="level-2"><a href="#required-only-on-insert">Required only on insert</a></li>
 			<li class="level-2"><a href="#validating-multiple-rows">Validating multiple rows</a></li>

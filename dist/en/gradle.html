@@ -237,7 +237,7 @@
 <tr>
 <td><code>io.jimble.db</code></td>
 <td>Runs migrations and code generation in front of <code>compileJava</code></td>
-<td><code>migrate</code> / <code>codegen</code> / <code>codegenCheck</code> / <code>migrateCheck</code></td>
+<td><code>migrate</code> / <code>codegen</code> / <code>codegenCheckReadOnly</code> / <code>migrateAndCodegenCheck</code> / <code>codegenCheck</code> / <code>migrateCheck</code></td>
 </tr>
 <tr>
 <td><code>io.jimble.jte</code></td>
@@ -253,9 +253,9 @@
 </table>
 <pre class="code"><code class="lang-kotlin"><span class="h-k">plugins</span> {
 	application
-	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.5.0"</span>
-	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.5.0"</span>
-	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.5.0"</span>
+	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.6.0"</span>
+	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.6.0"</span>
+	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.6.0"</span>
 }
 </code></pre>
 <p><strong>They are on neither the Plugin Portal nor Maven Central.</strong> They come from jimble's own
@@ -293,9 +293,9 @@ rootProject.name = <span class="h-s">"memo"</span>
 <pre class="code"><code class="lang-kotlin"><span class="h-c">// build.gradle.kts</span>
 <span class="h-k">plugins</span> {
 	application
-	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.5.0"</span>   <span class="h-c">// if you use src/main/jte</span>
-	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.5.0"</span>   <span class="h-c">// if you want hot reload</span>
-	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.5.0"</span>   <span class="h-c">// if you use a database</span>
+	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.6.0"</span>   <span class="h-c">// if you use src/main/jte</span>
+	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.6.0"</span>   <span class="h-c">// if you want hot reload</span>
+	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.6.0"</span>   <span class="h-c">// if you use a database</span>
 }
 
 repositories {
@@ -311,7 +311,7 @@ java {
 }
 
 <span class="h-k">dependencies</span> {
-	implementation(<span class="h-s">"io.jimble:jimble-web:3.5.0"</span>)
+	implementation(<span class="h-s">"io.jimble:jimble-web:3.6.0"</span>)
 
 	testImplementation(platform(<span class="h-s">"org.junit:junit-bom:5.11.4"</span>))
 	testImplementation(<span class="h-s">"org.junit.jupiter:junit-jupiter"</span>)
@@ -342,7 +342,7 @@ jimbleRun {
 <div class="callout callout-trap"><p class="callout-title">Trap</p>
 <p><strong>The toolchain block is required.</strong> Without it you stop at dependency resolution.</p>
 <pre class="code"><code class="lang-text">Dependency resolution is looking for a library compatible with JVM runtime version 21,
-but 'io.jimble:jimble-web:3.5.0' is only compatible with JVM runtime version 25 or newer
+but 'io.jimble:jimble-web:3.6.0' is only compatible with JVM runtime version 25 or newer
 </code></pre>
 </div>
 <h2 id="which-artifact-to-depend-on">Which artifact to depend on<a class="anchor" href="#which-artifact-to-depend-on">#</a></h2>
@@ -411,11 +411,34 @@ but 'io.jimble:jimble-web:3.5.0' is only compatible with JVM runtime version 25 
 </table>
 <p><strong>You do not need a JDBC driver</strong> — <code>jimble-db</code> carries MySQL / MariaDB and PostgreSQL.</p>
 <h2 id="iojimbledb">io.jimble.db<a class="anchor" href="#iojimbledb">#</a></h2>
-<pre class="code"><code class="lang-bash"><span class="h-k">./gradlew</span> migrate       # apply the SQL that has not been applied
-<span class="h-k">./gradlew</span> codegen       # build the table definition classes (after migrate)
-<span class="h-k">./gradlew</span> codegenCheck  # check the committed generated code against the schema
-<span class="h-k">./gradlew</span> migrateCheck  # check that the migrations have been applied (writes nothing; since 2.7.8)
+<pre class="code"><code class="lang-bash"><span class="h-k">./gradlew</span> migrate                 # apply the SQL that has not been applied
+<span class="h-k">./gradlew</span> migrateCheck            # check that the migrations have been applied (since 2.7.8)
+<span class="h-k">./gradlew</span> codegen                 # build the table definition classes (after migrate)
+<span class="h-k">./gradlew</span> codegenCheckReadOnly    # check the committed generated code against the DB as it is now (since 3.6.0)
+<span class="h-k">./gradlew</span> migrateAndCodegenCheck  # migrate, then check the generated code (since 3.6.0)
+<span class="h-k">./gradlew</span> codegenCheck            # same as migrateAndCodegenCheck (the name used up to 3.5)
 </code></pre>
+<p><strong>Whether the DB is written to is fixed per task.</strong> The descriptions in <code>./gradlew tasks</code> and the log at run time say so too, in Japanese (since 3.6.0).</p>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th>DB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>migrate</code>, <code>codegen</code>, <code>migrateAndCodegenCheck</code>, <code>codegenCheck</code></td>
+<td><strong>writes</strong> (they run <code>migrate</code>; shown as <code>DB: 書込みあり</code>)</td>
+</tr>
+<tr>
+<td><code>migrateCheck</code>, <code>codegenCheckReadOnly</code></td>
+<td>read only (neither the database nor the framework tables are created; shown as <code>DB: 読取りのみ</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>Use <code>codegenCheckReadOnly</code> on a DB you share, and <code>migrateAndCodegenCheck</code> on a throwaway DB in CI
+(<a href="./codegen#checking-that-the-generated-code-is-current">Checking that the generated code is current</a>).</p>
 <p>Pass options to <code>migrate</code> and <code>migrateCheck</code> through <code>jimble.migrateArgs</code>
 (since 2.7.8).</p>
 <pre class="code"><code class="lang-bash"><span class="h-k">./gradlew</span> migrate -Pjimble.migrateArgs="--migration-dir shop --parallel 4 --keep-going"
@@ -470,7 +493,7 @@ dependencies only). Put them there and you get a
 <code>compileJava → codegen → compileJava</code> cycle.
 The SQL and the configuration are both resources, so this is enough.</p>
 </div>
-<p>When <code>codegenCheck</code> finds drift, it fails and says this.</p>
+<p>When <code>codegenCheckReadOnly</code>, <code>migrateAndCodegenCheck</code> or <code>codegenCheck</code> finds drift, it fails and says this.</p>
 <pre class="code"><code class="lang-text">コミットされている生成物がスキーマと一致しません（2 件）。codegen を実行してコミットしてください。
   生成物が古いです: db/blog_example/table/post/Post.java
   生成物が足りません: db/blog_example/table/tag/Tag.java
@@ -670,6 +693,10 @@ If <code>gradlew</code> is broken, it says why and falls back to <code>gradle</c
 <td><code>./gradlew jimbleCheck</code></td>
 <td>Finds jimble's <strong>known pitfalls</strong> in your source and configuration, each with a fix and a link to read</td>
 </tr>
+<tr>
+<td><code>./gradlew jimbleInfo</code></td>
+<td>Writes versions, configuration, generated code, how to verify, and the run state <strong>as JSON</strong>, without running the app or touching a database</td>
+</tr>
 </tbody>
 </table>
 <h3 id="jimbleskills">jimbleSkills<a class="anchor" href="#jimbleskills">#</a></h3>
@@ -770,7 +797,7 @@ how to fix it is left out). Any <code>ERROR</code> fails the task; <code>WARN</c
 <tr>
 <td>J305</td>
 <td>ERROR</td>
-<td><code>System.exit(result.isExecuted() ? 0 : 1)</code> (<code>isExecuted()</code> means &quot;it ran&quot;, so a failed batch exits with 0). Also found through a variable, and as <code>if (result.isExecuted()) { System.exit(0); }</code>. Not reported when the same method looks at <code>completed</code> / <code>error</code> / <code>canceled</code></td>
+<td><code>System.exit(result.isExecuted() ? 0 : 1)</code> (<code>isExecuted()</code> means &quot;it ran&quot;, so a failed batch exits with 0). Also found through a variable, and as <code>if (result.isExecuted()) { System.exit(0); }</code>. Not reported when the same method looks at <code>completed</code> / <code>error</code> / <code>canceled</code>, or decides with <code>exitCode(...)</code> / <code>isSuccess()</code>. The fix is <code>System.exit(result.exitCode(ExitCodePolicy.completed_only))</code></td>
 </tr>
 <tr>
 <td>J401</td>
@@ -1071,7 +1098,9 @@ It does not look inside the class itself, nor at reflective calls.</p>
 <pre class="code"><code class="lang-json">{
   <span class="h-s">"format"</span>: <span class="h-n">1</span>,
   <span class="h-s">"project"</span>: <span class="h-s">":app"</span>,
-  <span class="h-s">"jimble"</span>: <span class="h-s">"3.4.0"</span>,
+  <span class="h-s">"jimble"</span>: <span class="h-s">"3.6.0"</span>,
+  <span class="h-s">"result"</span>: <span class="h-s">"failed"</span>,
+  <span class="h-s">"notChecked"</span>: [<span class="h-s">"compile"</span>, <span class="h-s">"test"</span>, <span class="h-s">"database"</span>],
   <span class="h-s">"summary"</span>: { <span class="h-s">"error"</span>: <span class="h-n">1</span>, <span class="h-s">"warn"</span>: <span class="h-n">0</span>, <span class="h-s">"files"</span>: <span class="h-n">42</span>, <span class="h-s">"calls"</span>: <span class="h-n">310</span>, <span class="h-s">"unresolvedCalls"</span>: <span class="h-n">2</span> },
   <span class="h-s">"findings"</span>: [
     { <span class="h-s">"rule"</span>: <span class="h-s">"J301"</span>, <span class="h-s">"level"</span>: <span class="h-s">"ERROR"</span>, <span class="h-s">"file"</span>: <span class="h-s">"src/main/java/demo/Boot.java"</span>, <span class="h-s">"line"</span>: <span class="h-n">12</span>, <span class="h-s">"message"</span>: <span class="h-s">"…"</span>, <span class="h-s">"fix"</span>: <span class="h-s">"…"</span>, <span class="h-s">"url"</span>: <span class="h-s">"https://jimble.io/ja/codegen.md"</span> }
@@ -1082,10 +1111,120 @@ It does not look inside the class itself, nor at reflective calls.</p>
   <span class="h-s">"declarationErrors"</span>: []
 }
 </code></pre>
-<p><code>file</code> is relative to the project. Entries not tied to a file or a line have <code>&quot;&quot;</code> and <code>0</code>.
+<p><code>result</code> is <code>passed</code>, <code>failed</code> or <code>incomplete</code> (from 3.6.0). <strong>It is <code>incomplete</code> while anything is left in <code>unverified</code>, even when the task succeeds.</strong>
+<code>file</code> is relative to the project. Entries not tied to a file or a line have <code>&quot;&quot;</code> and <code>0</code>.
 <code>rule</code> in <code>unverified</code> is set (such as <code>app:tenant</code>) only for your app's own rules. <code>declarationErrors</code> lists mistakes in the declarations.
 Entries that fail the task through <code>undecidedLevel = &quot;ERROR&quot;</code> also have <code>&quot;level&quot;: &quot;ERROR&quot;</code> and <code>&quot;fix&quot;</code>. They are not violations, so they are in neither <code>findings</code> nor <code>summary.error</code>.
 <code>format</code> goes up when a field is removed or changes meaning (not when one is added).</p>
+<h4 id="running-it-with-check--build">Running it with check / build<a class="anchor" href="#running-it-with-check--build">#</a></h4>
+<p>From 3.6.0 it can be part of <code>./gradlew check</code> (and <code>build</code>).</p>
+<pre class="code"><code class="lang-kotlin">jimbleCheck {
+	runOnCheck = <span class="h-k">true</span>
+}
+</code></pre>
+<ul>
+<li><strong>The default is <code>false</code></strong>: upgrading alone never breaks a <code>build</code> that used to pass. The <code>jimble new</code> template sets <code>true</code></li>
+<li>In an existing app, run <code>./gradlew jimbleCheck</code> and fix the <code>ERROR</code>s first. Once set, an <code>ERROR</code> fails <code>check</code> and <code>build</code> (a <code>WARN</code> does not)</li>
+<li><code>jimbleCheck</code> on its own still waits for neither compilation nor a database</li>
+</ul>
+<h4 id="seeing-what-was-verified">Seeing what was verified<a class="anchor" href="#seeing-what-was-verified">#</a></h4>
+<p>Whenever compilation, tests, static analysis or a database check runs, projects with a jimble plugin write
+<strong>what that run verified</strong> to <code>build/reports/jimble/verification.json</code> (from 3.6.0).</p>
+<pre class="code"><code class="lang-json">{
+  <span class="h-s">"format"</span>: <span class="h-n">1</span>,
+  <span class="h-s">"project"</span>: <span class="h-s">":app"</span>,
+  <span class="h-s">"result"</span>: <span class="h-s">"incomplete"</span>,
+  <span class="h-s">"steps"</span>: {
+    <span class="h-s">"compile"</span>: { <span class="h-s">"result"</span>: <span class="h-s">"passed"</span>, <span class="h-s">"tasks"</span>: { <span class="h-s">":app:compileJava"</span>: <span class="h-s">"executed"</span>, <span class="h-s">":app:compileTestJava"</span>: <span class="h-s">"up_to_date"</span> } },
+    <span class="h-s">"test"</span>: { <span class="h-s">"result"</span>: <span class="h-s">"incomplete"</span>, <span class="h-s">"tasks"</span>: { <span class="h-s">":app:dbTest"</span>: <span class="h-s">"not_run"</span>, <span class="h-s">":app:test"</span>: <span class="h-s">"executed"</span> } },
+    <span class="h-s">"staticAnalysis"</span>: { <span class="h-s">"result"</span>: <span class="h-s">"passed"</span>, <span class="h-s">"tasks"</span>: { <span class="h-s">":app:jimbleCheck"</span>: <span class="h-s">"executed"</span> } },
+    <span class="h-s">"database"</span>: { <span class="h-s">"result"</span>: <span class="h-s">"not_configured"</span>, <span class="h-s">"tasks"</span>: {  } }
+  },
+  <span class="h-s">"databaseWrites"</span>: []
+}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th><code>result</code></th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>passed</code></td>
+<td>Verified, nothing to fix</td>
+</tr>
+<tr>
+<td><code>failed</code></td>
+<td>Something to fix, or a task failed</td>
+</tr>
+<tr>
+<td><code>incomplete</code></td>
+<td>Partly unverified (<code>unverified</code> of <code>jimbleCheck</code>, tasks that did not run, tests narrowed with <code>--tests</code> or <code>filter</code>, <code>ignoreFailures</code>)</td>
+</tr>
+<tr>
+<td><code>not_run</code></td>
+<td>Not verified in this run (also when there are no tests at all)</td>
+</tr>
+<tr>
+<td><code>not_configured</code></td>
+<td>There is nothing to verify (<code>io.jimble.db</code> is not applied, for example)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The overall <code>result</code> is never <code>passed</code> while a step has not run.</strong>
+Only the latest run is kept. <code>databaseWrites</code> lists the tasks that changed the database in that run (<code>migrate</code>).</p>
+<h3 id="jimbleinfo">jimbleInfo<a class="anchor" href="#jimbleinfo">#</a></h3>
+<p>Writes the state of the app you are developing as JSON that AI assistants and tools can read, to <code>build/reports/jimble/jimbleInfo.json</code> (from 3.6.0).</p>
+<pre class="code"><code class="lang-bash"><span class="h-k">./gradlew</span> jimbleInfo
+</code></pre>
+<p><strong>It does not run your app.</strong> Neither <code>main</code> nor the constructor of <code>App</code> is called, no database is contacted, and it does not wait for compilation.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>build</code> / <code>dependencies</code></td>
+<td>Versions of jimble, Gradle, Java and external dependencies</td>
+</tr>
+<tr>
+<td><code>conf</code></td>
+<td>Files read, the environment, the keys you set and where, and <a href="config.md">mistakes</a>. <strong>String values are not included</strong></td>
+</tr>
+<tr>
+<td><code>generated</code></td>
+<td>Whether templates and table classes exist. It cannot tell whether they match the database</td>
+</tr>
+<tr>
+<td><code>verification</code></td>
+<td>The previous <code>verification.json</code> and <code>jimbleCheck.json</code>; <code>stale</code> if sources or build settings of this module, or of a module it depends on, changed since</td>
+</tr>
+<tr>
+<td><code>commands</code></td>
+<td>Commands to verify with, and whether they touch the database (<code>none</code> / <code>reads</code> / <code>writes</code>; <code>writes</code> too when a neighbouring module's <code>migrate</code> runs)</td>
+</tr>
+<tr>
+<td><code>unresolvedDependencies</code></td>
+<td>Dependencies that could not be resolved</td>
+</tr>
+<tr>
+<td><code>app</code></td>
+<td>Run state (<code>not_started</code> / <code>building</code> / <code>build_failed</code> / <code>start_failed</code> / <code>running</code> / <code>stopped</code>). Routes, attributes and filters appear only while <code>running</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>What cannot be known is written as a <code>status</code> (<code>not_available</code>, <code>not_run</code>, <code>not_started</code>, ...). When jimble is included as neighbouring modules, <code>conf</code> is <code>not_available</code></li>
+<li><strong>Routes are written to <code>build/</code> by the app itself while it runs under <code>jimbleRun</code>.</strong> No HTTP endpoint is added</li>
+<li>Attribute values are shown only for booleans, enums and jimble's own permission names (such as <code>Auth.ROLE</code>); for others only the type name</li>
+<li>Do not infer authentication or accepted input from a path or a filter name (<code>notDescribed</code>)</li>
+</ul>
+<p>Where you build the app yourself, such as in a test, <code>io.jimble.web.server.AppInfo.of(new App())</code> returns the same route information.</p>
 
 		</article>
 
@@ -1111,6 +1250,7 @@ Entries that fail the task through <code>undecidedLevel = &quot;ERROR&quot;</cod
 			<li class="level-2"><a href="#tasks-for-ai-assistants">Tasks for AI assistants</a></li>
 			<li class="level-3"><a href="#jimbleskills">jimbleSkills</a></li>
 			<li class="level-3"><a href="#jimblecheck">jimbleCheck</a></li>
+			<li class="level-3"><a href="#jimbleinfo">jimbleInfo</a></li>
 		</ul>
 	</nav>
 </div>

@@ -305,7 +305,7 @@ application.prod.conf     本番。1行目で共通を読み、続きで上書�
 </code></pre>
 <h2 id="設定キー">設定キー<a class="anchor" href="#設定キー">#</a></h2>
 <p><strong>ここに出ているのが、jimble が読むキーの全部です。</strong>
-出ていないキーは読みません（打ち間違いは黙って無視されます）。
+出ていないキーは読みません（書き間違いは<a href="#書き間違いを起動時に見つける">起動時に知らせます</a>）。
 値は<strong>既定値</strong>なので、変えないものは書かなくて構いません。</p>
 <div class="callout callout-note"><p class="callout-title">補足</p>
 <p><strong>時間と大きさは、単位を値に書きます</strong>（<code>30m</code> / <code>200ms</code> / <code>10MiB</code>）。
@@ -327,6 +327,8 @@ application.prod.conf     本番。1行目で共通を読み、続きで上書�
 	idle_timeout         = <span class="h-n">60s</span>      <span class="h-c"># 何もしない接続を閉じるまで</span>
 	compression          = <span class="h-k">true</span>     <span class="h-c"># 文字の応答（1KB 以上）を gzip で返すか</span>
 	trust_proxy          = <span class="h-k">false</span>    <span class="h-c"># ロードバランサの後ろに置くまで false（下を参照）</span>
+	trusted_proxies      = []       <span class="h-c"># 信じる中継の範囲（IP / CIDR）。中継が2段以上なら書く</span>
+	client_ip_header     = <span class="h-s">""</span>       <span class="h-c"># 送り元の IP が入るヘッダ（例: CF-Connecting-IP）</span>
 	access_log           = <span class="h-k">true</span>     <span class="h-c"># 切ると速くなるが、何が起きたか残らない</span>
 	bot_access_log       = <span class="h-k">true</span>     <span class="h-c"># ボットのアクセスログを分けるか</span>
 	access_log_mask      = []       <span class="h-c"># アクセスログのクエリで値を伏せる名前（token などは書かなくても伏せる）</span>
@@ -341,6 +343,10 @@ application.prod.conf     本番。1行目で共通を読み、続きで上書�
 
 metrics {
 	enabled = <span class="h-k">true</span>                  <span class="h-c"># メトリクスを数えるか</span>
+}
+
+validation {
+	internal_error = <span class="h-s">"throw"</span>        <span class="h-c"># 検証器そのものの失敗。throw = 500 / invalid = 422（3.5 までの返し方）</span>
 }
 
 router {
@@ -391,7 +397,7 @@ assets {
 
 template {
 	<span class="h-k">package</span>      = <span class="h-s">"gg.jte.generated.precompiled"</span>   <span class="h-c"># 事前コンパイルの出力先</span>
-	content_type = <span class="h-s">"text/html; charset=utf-8"</span>
+	content_type = <span class="h-s">"Html"</span>                           <span class="h-c"># Html | Plain（jte のエスケープの種別。応答の Content-Type ではない）</span>
 	json_fallback = <span class="h-k">false</span>   <span class="h-c"># view() のページに Accept: application/json で来たら、テンプレートに渡したデータを JSON で返すか</span>
 }
 
@@ -503,7 +509,7 @@ hash {
 
 rate_limit {
 	enabled = <span class="h-k">true</span>
-	store   = <span class="h-s">"db"</span>     <span class="h-c"># db | memory | redis</span>
+	store   = <span class="h-s">"memory"</span> <span class="h-c"># memory | redis | db</span>
 }
 
 altcha {
@@ -632,7 +638,7 @@ db {
 }
 
 db_sticky {
-	use = <span class="h-k">false</span>   <span class="h-c"># 書いたあと、同じリクエストの読みを書き側に寄せるか</span>
+	use = <span class="h-k">true</span>    <span class="h-c"># 書いたあと、同じリクエストの読みを書き側に寄せるか</span>
 }
 
 log {
@@ -656,6 +662,7 @@ migration {
 codegen {
 	<span class="h-k">package</span>        = <span class="h-s">"db"</span>   <span class="h-c"># 生成先パッケージ</span>
 	exclude_tables = []     <span class="h-c"># 生成対象から外すテーブル</span>
+	exact_types    = <span class="h-k">false</span>  <span class="h-c"># decimal を BigDecimal、null を許す数値と真偽を boxed 型で生成するか（3.6.0 から）</span>
 }
 
 mq {
@@ -704,7 +711,7 @@ batch {
 
 batch_manager {
 	enabled  = <span class="h-k">false</span>                    <span class="h-c"># 利用者名かパスワードが空だと画面が生えない</span>
-	path     = <span class="h-s">"/batch-manager"</span>
+	path     = <span class="h-s">"/jimble/batch/manager"</span>
 	realm    = <span class="h-s">"jimble batch manager"</span>
 	username = ${?BATCH_MANAGER_USER}
 	password = ${?BATCH_MANAGER_PASSWORD}
@@ -729,14 +736,93 @@ mcp {
 	instructions    = <span class="h-s">""</span>          <span class="h-c"># モデルへの手引き（server/discover で返す）</span>
 	page_size       = <span class="h-n">100</span>         <span class="h-c"># 一覧の1ページの件数</span>
 	allowed_origins = []          <span class="h-c"># 許すオリジン</span>
+	validate_input  = <span class="h-k">true</span>        <span class="h-c"># ツールの前に、引数を inputSchema で確かめる</span>
+	validate_output = warn        <span class="h-c"># 結果を outputSchema と照らす（off / warn / error。書かなければ、ローカルは warn、それ以外は off）</span>
+	strict_schema   = <span class="h-k">false</span>       <span class="h-c"># 書いてあるのに効かない条件のある宣言を、登録で止める（false は WARN だけ）</span>
+	exact_decimals  = <span class="h-k">false</span>       <span class="h-c"># 小数を Double にせず、書かれた桁のまま（BigDecimal）扱う</span>
 }
 
 jimble {
+	conf_check           = <span class="h-s">"warn"</span>   <span class="h-c"># 設定の書き間違いを見つけたとき。warn | error（起動を止める）| off（3.6.0 から）</span>
+	app_keys             = []       <span class="h-c"># アプリのキー（["shop"] など）。書くと、宣言していない最上位のキーも間違いにする。書かなければ、綴りが近いものだけ知らせる（3.6.0 から）</span>
 	io.buffer_size       = <span class="h-n">64KiB</span>    <span class="h-c"># ファイル・ストリームを送るときに1回に写す大きさ／JSON を溜める上限</span>
 	read_only_container  = <span class="h-k">false</span>    <span class="h-c"># 書き込めないコンテナで動かすか</span>
 
 	<span class="h-c"># server.port は -Djimble.server.port=8080 でも指定できる（システムプロパティが優先）</span>
 }
+</code></pre>
+<h2 id="書き間違いを起動時に見つける">書き間違いを起動時に見つける<a class="anchor" href="#書き間違いを起動時に見つける">#</a></h2>
+<p><strong>知らないキー・型違い・単位の書き忘れを、起動時に場所と直し方つきで言います</strong>（3.6.0 から）。
+以前は <code>server.prt = 12345</code> と書いても、何も言わずに既定の 9000 で動いていました。</p>
+<pre class="code"><code class="lang-text">設定を確かめてください（1 件）:
+  - server.prt: 知らないキーです（書いても効きません）。port ではありませんか（application.conf:3）。綴りを直すか、使っていなければ消してください
+</code></pre>
+<table>
+<thead>
+<tr>
+<th><code>jimble.conf_check</code></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>warn</code>（既定）</td>
+<td>WARN のログを出して続けます。上げただけのアプリが止まることはありません</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td>間違いが1つでもあれば、全部まとめて例外にして止めます。<strong>新しいアプリの雛形はこちらです</strong></td>
+</tr>
+<tr>
+<td><code>off</code></td>
+<td>確かめません</td>
+</tr>
+</tbody>
+</table>
+<p><code>JimbleServer.start</code> は、Web・DB・共通のキーを自動で確かめます。<strong>バッチ・MQ・MCP を使うなら、その定義を自分で渡します</strong>
+（クラスパスは走査しません）。DB に繋ぐ前に見られるよう、<code>Bootstrap</code> のいちばん上に書きます。</p>
+<pre class="code"><code class="lang-java">ConfCheck.enforce(WebConfSchema.schema(), BatchConfSchema.schema(), MqConfSchema.schema());
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>定義</th>
+<th>キー</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>UtilConfSchema</code>（いつも入る）</td>
+<td><code>jimble</code> <code>metrics</code> <code>paging</code> <code>cipher</code> <code>hash</code> <code>mail</code> <code>async</code></td>
+</tr>
+<tr>
+<td><code>DbConfSchema</code></td>
+<td><code>db</code> <code>redis</code> <code>migration</code> <code>codegen</code> <code>cache</code> <code>sql</code> <code>sql_cache</code> <code>log</code> <code>db_sticky</code></td>
+</tr>
+<tr>
+<td><code>WebConfSchema</code>（DB の定義も入る）</td>
+<td><code>server</code> <code>cookie</code> <code>session</code> <code>auth</code> など</td>
+</tr>
+<tr>
+<td><code>BatchConfSchema</code> / <code>MqConfSchema</code></td>
+<td><code>batch</code> <code>scheduler</code> / <code>mq</code></td>
+</tr>
+<tr>
+<td><code>BatchManagerConfSchema</code> / <code>McpConfSchema</code></td>
+<td><code>batch_manager</code> / <code>mcp</code></td>
+</tr>
+</tbody>
+</table>
+<p>渡していないモジュールのキー（<code>mq { ... }</code> など）が書いてあれば、「確かめていません」と出します。</p>
+<p><strong>アプリのキーは断りません。</strong><code>shop { ... }</code> のような最上位の名前は自由に使えます。<code>sever</code> のように jimble の名前に近いときだけ知らせます。
+<code>jimble.app_keys = [&quot;shop&quot;]</code> と宣言すると、宣言していない最上位のキーも間違いになり、<code>sever { ... }</code> も <code>error</code> で止まります。
+<code>server.my_option</code> のように jimble の名前の中へ足しているなら、それもここに書きます。</p>
+<p>**値は出しません。**報告するのはキー・ファイル名・行だけです。</p>
+<h3 id="一覧を機械で読む">一覧を機械で読む<a class="anchor" href="#一覧を機械で読む">#</a></h3>
+<p>キー・型・既定値・秘密かどうかを、同じ定義から取り出せます。</p>
+<pre class="code"><code class="lang-java">WebConfSchema.schema().toData()         <span class="h-c">// キーの一覧</span>
+WebConfSchema.schema().toJsonSchema()   <span class="h-c">// エディタ向けの JSON Schema</span>
+ConfCheck.inspect(Conf.conf(), WebConfSchema.schema()).toData()   <span class="h-c">// 検査の結果（例外もログも出さない）</span>
 </code></pre>
 <h2 id="redis-クラスターに繋ぐ">Redis クラスターに繋ぐ<a class="anchor" href="#redis-クラスターに繋ぐ">#</a></h2>
 <p><strong><code>redis.cluster.nodes</code> を書くと、Redis クラスターに繋ぎます</strong>（2.7.12 から）。
@@ -835,6 +921,8 @@ redis {
 			<li class="level-2"><a href="#秘密はファイルに書かない">秘密はファイルに書かない</a></li>
 			<li class="level-2"><a href="#コメントは--か-">コメントは # か //</a></li>
 			<li class="level-2"><a href="#設定キー">設定キー</a></li>
+			<li class="level-2"><a href="#書き間違いを起動時に見つける">書き間違いを起動時に見つける</a></li>
+			<li class="level-3"><a href="#一覧を機械で読む">一覧を機械で読む</a></li>
 			<li class="level-2"><a href="#redis-クラスターに繋ぐ">Redis クラスターに繋ぐ</a></li>
 			<li class="level-2"><a href="#cipherkey-と-authmfasecret_key-は別のもの">cipher.key と auth.mfa.secret_key は別のもの</a></li>
 			<li class="level-2"><a href="#trust_proxy-は既定で-false">trust_proxy は既定で false</a></li>

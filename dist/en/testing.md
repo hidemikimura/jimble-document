@@ -13,7 +13,7 @@ There are no annotations, and it does not depend on JUnit.
 
 ```kotlin
 dependencies {
-	testImplementation("io.jimble:jimble-test:3.5.0")   // same version as jimble-web
+	testImplementation("io.jimble:jimble-test:3.6.0")   // same version as jimble-web
 
 	testImplementation(platform("org.junit:junit-bom:6.1.3"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -39,6 +39,7 @@ tasks.withType<Test>().configureEach {
 | Check the number of SQL statements | `SqlCount.atMost(3, () -> ...)` |
 | Empty tables | `TestDb.named("app_test", db).truncate("post")` |
 | Swap in configuration | `TestConf.with("...")` |
+| Clean up everything you set up | `TestFixture.open(it -> { ... })` |
 
 `io.jimble.test` is a **preview**. We are still settling its shape, so it is outside the
 [compatibility promise](./versioning).
@@ -219,26 +220,22 @@ db {
 ### Bringing it up
 
 ```java
+/* 用意したものを、逆の順にまとめて片付ける */
+@AutoClose
+private static TestFixture fixture;
+
+private static TestServer server;
+
 @BeforeAll
 static void startServer () {
 
 	Conf.reload();
 
-	// 本番の入口と同じものを呼ぶ（Migration.install と DBUtil.load が入っている）
-	Bootstrap.load();
-
-	server = TestServer.start(new FormsApp());
-
-}
-
-@AfterAll
-static void stopServer () {
-
-	if (server != null) {
-		server.close();
-	}
-
-	DBUtil.stop();
+	fixture = TestFixture.open(it -> {
+		// 本番の入口と同じ手順（書いた順に走り、閉じるときに DB も止まる）
+		it.startup(Bootstrap.STARTUP);
+		server = it.server(new FormsApp());
+	});
 
 }
 ```
@@ -251,8 +248,24 @@ The order is fixed.
 3. `DBUtil.load(...)` — connect
 4. `TestServer.start(app)`
 
-**Close the server, then call `DBUtil.stop()`.** `@AutoClose` runs after `@AfterAll`, so
-in DB tests put both in `@AfterAll`.
+Steps 2 and 3 come straight from the app's own startup steps ([`Startup`](./execution)).
+
+`TestFixture` cleans up **only what was set up through it**, in reverse order
+(so the server closes before the DB stops).
+
+| What to set up | How | Cleanup |
+| --- | --- | --- |
+| Configuration | `it.conf("...")` | Puts the previous configuration back |
+| Startup steps | `it.startup(Bootstrap.STARTUP)` | Runs the cleanups written in the steps |
+| Server | `it.server(new App())` | Stops it |
+| Mail | `it.mail()` (returns the unsent, collected messages) | Puts the previous transport back |
+| Tracing | `it.tracer(...)` | Puts the previous one back |
+| Anything else you swap | `it.swap("name", AppClock::replace, value)` | Puts the previous one back |
+| Anything you set up yourself | `it.own("name", cleanup)` | Runs that cleanup |
+
+- If setup fails halfway, what was done so far is cleaned up and the original exception is thrown. One failing cleanup does not stop the rest, and every failure is kept (suppressed)
+- **Only one can be open at a time.** A nested one, or a second one from a parallel test, throws
+- **It leaves alone what was already there.** It does not stop a DB connected elsewhere, and does not empty tables
 
 ### Emptying tables
 

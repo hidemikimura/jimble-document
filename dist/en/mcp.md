@@ -85,10 +85,90 @@ public JsonSchema inputSchema () {
 	return JsonSchema.object()
 		.string("title", "タイトル（%d 文字まで）".formatted(MAX_TITLE)).required()
 		.string("body", "本文")
-		.bool("published", "すぐ公開するか（既定は非公開）");
+		.bool("published", "すぐ公開するか（既定は非公開）")
+		.additionalProperties(false);
 
 }
 ```
+
+## Arguments are checked before the tool runs
+
+**A tool does not run when its arguments do not match the declaration** (since 3.6.0; up to 3.5 only the presence of `required` was checked).
+Violations come back together (up to 20) as `isError`, each with its position and how to fix it. **The argument values are never included** (only the type name and length). The messages are in Japanese.
+
+```text
+引数が正しくないので、ツールは実行していません。次を直して呼び直してください:
+- page: integer が要りますが string（1 文字） です。引用符を付けずに数で渡してください
+- items[2].count: 1 以上にしてください
+- kind: 決まった値のどれかにしてください: new, used
+```
+
+| Declaration | What is checked |
+| --- | --- |
+| `string` / `integer` / `number` / `bool` / `array` / `object` | The type, **without coercion** (`"1"` is not an integer). `1.0` is an integer |
+| `required()` | The key is present |
+| `nullable()` | Only these accept `null`. Otherwise `null` is a violation (leaving the key out is fine) |
+| `min` / `max` | A numeric range, inclusive. **Has no effect on string length** |
+| `options(...)` | The string equals one of the values |
+| `additionalProperties(false)` | Rejects undeclared keys. Without it they pass (`JsonSchema.empty()` rejects them). Does not reach into nested objects |
+
+When an array holds strings or numbers, pass `JsonSchema.ofString()` / `ofInteger()` / `ofNumber()` / `ofBool()`.
+
+```java
+JsonSchema.object()
+	.array("tags", "Tags", JsonSchema.ofString().options("java", "db")).required()
+	.string("note", "Note").nullable()
+	.additionalProperties(false);
+```
+
+`pattern`, `format`, `maxLength`, `oneOf` and `$ref` cannot be written (so nothing is declared that is not checked).
+If you need them, check inside the tool and return `ToolResult.error`.
+
+**A condition that is declared but has no effect is reported as a WARN when the first list or call arrives** (for a `RouteTool`, on registration) (`max` on a string, `options` on an integer, a path `{name}` missing from `input`, and so on).
+Assert in a test that there are none, or set `mcp.strict_schema = true` to make registration fail.
+
+```java
+assertEquals(Map.of(), new BlogMcp().registry().schemaProblems());
+```
+
+If `arguments` is not an object, that is a protocol error (`-32602`), not a tool error.
+
+### Receiving decimals without rounding
+
+By default a JSON decimal is read as a `Double`: `12345678901234.5678` becomes `12345678901234.568`, and a value exactly equal to `max` can be rejected as too large.
+For money, set `mcp.exact_decimals = true` (from 3.6.0; default `false`).
+
+- The tool receives a `BigDecimal` with the digits and scale as written. Read it with `arguments.getBigDecimal("amount")`. `min` / `max` are compared without rounding too
+- A `RouteTool` rounds neither the value it passes to the API nor the one it returns in `structuredContent`. **If the API itself reads the body with `bodyJson()`, it becomes a `Double` there**, so read it with `InputField.decimal(...)` of `Input`
+- Integers keep their types (only `1.0` and `1e1` become `BigDecimal`; `getInt` still reads them)
+- A tool that does `(Double) arguments.get("amount")` fails with a `ClassCastException`. Change it to `getDouble` or `getBigDecimal` first
+
+### Upgrading from 3.5
+
+These calls used to pass and are now rejected.
+
+| What was sent | Fix |
+| --- | --- |
+| Numbers or booleans as strings (`"page":"2"`) | Fix the caller, or declare it as `string` if a string is what you want |
+| `null` meaning "not given" | Leave the key out, or add `nullable()` |
+| An array of strings whose items were declared as `JsonSchema.object()` | Use `JsonSchema.ofString()` |
+| Arguments to a `RouteTool` without `input(...)` | Declare them in `input(...)` |
+
+A tool you cannot fix right away can go back to the old behavior on its own: `.validatesInput(false)` on a `RouteTool`,
+or return `false` from `validatesInput()` in a tool you wrote. `mcp.validate_input = false` turns it off for all tools.
+
+### Checking results against the declaration
+
+For a tool with an `outputSchema()`, the `structuredContent` of a successful result can be checked too.
+
+| `mcp.validate_output` | On a mismatch |
+| --- | --- |
+| `off` | Not checked |
+| `warn` | Logs a WARN. The result is returned as is |
+| `error` | Logs an ERROR. Returns `isError` instead of the result (for tests) |
+
+When not set, it is **`warn` in the local environment and `off` elsewhere**. The check happens after the tool has run,
+so rejecting in production would not undo any side effect; it would only cost one more JSON conversion.
 
 ## Returning a failure
 
@@ -347,6 +427,10 @@ mcp {
 	allowed_origins = ["https://example.com"]
 	page_size       = 100
 	instructions    = "Search and post articles"
+	validate_input  = true      # check arguments before the tool runs (default true)
+	validate_output = warn      # check results against outputSchema (off / warn / error; by default warn only locally)
+	strict_schema   = false     # fail registration on conditions that have no effect (default false: WARN only)
+	exact_decimals  = false     # keep decimals as written instead of Double (default false)
 }
 ```
 
@@ -387,7 +471,7 @@ public class BlogMcp extends McpController {
 Cancelling a subscription (`subscriptions/listen`) is accepted **only from the same source address, `Authorization` and cookies that opened it** (2.2.3+).
 An unauthenticated `/mcp` called from the same source address cannot tell callers apart.
 
-**A tool's `inputSchema` only enforces `required`.** Check types, ranges, `enum` and extra arguments inside the tool (`Validation` helps).
+**Checking arguments does not replace authorization.** `inputSchema` only checks the shape. Whether this caller may touch that post is for the tool to decide.
 
 ## Connecting to it
 

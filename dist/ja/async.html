@@ -289,6 +289,8 @@ list.loadedSize()     <span class="h-c">// すでに持っている件数</span>
 </code></pre>
 <p><code>toString()</code> も読み込みを起こしません。<strong>ログに1行出しただけで枝という枝に
 SQL が飛ぶ</strong>、ということが起きないようにしてあります。</p>
+<p>親から <code>findData(キー)</code> や <code>getData(キー)</code> で <code>AsyncData</code> を取り出しただけでも読み込みません（中身に触ったときに読みます）。
+<code>AsyncList</code> を <code>findDataList</code> / <code>getDataList</code> で取り出すと、要素を確かめるために読み込みます。</p>
 <p><code>hashCode()</code> / <code>equals()</code> も <code>hashKey()</code> しか見ません。<strong>比較しただけで
 SQL が飛びません。</strong></p>
 <h2 id="読み込みに失敗したとき">読み込みに失敗したとき<a class="anchor" href="#読み込みに失敗したとき">#</a></h2>

@@ -331,20 +331,25 @@ or a new environment.</p>
 <p><strong>Fix</strong>: <strong>Put the startup setup in one place and have every entry point call it.</strong></p>
 <pre class="code"><code class="lang-java"><span class="h-k">public</span> <span class="h-k">final</span> <span class="h-k">class</span> Bootstrap {
 
+	<span class="h-k">public</span> <span class="h-k">static</span> <span class="h-k">final</span> Startup STARTUP = Startup.named(<span class="h-s">"app"</span>)
+		.step(<span class="h-s">"conf"</span>, () -&gt; ConfCheck.enforce(WebConfSchema.schema(), MqConfSchema.schema(), BatchConfSchema.schema()))
+		.step(<span class="h-s">"migration"</span>, Migration::install)
+		.step(<span class="h-s">"DB"</span>, () -&gt; DBUtil.load(Conf.conf().config(), Bootstrap.<span class="h-k">class</span>), DBUtil::stop).after(<span class="h-s">"migration"</span>)
+		.step(<span class="h-s">"batch tables"</span>, () -&gt; BatchTables.install(DBUtil.getMainDB())).after(<span class="h-s">"DB"</span>)
+		.step(<span class="h-s">"queue table"</span>, () -&gt; <span class="h-k">new</span> MqQueue(NoticeExecutor.QUEUE_NAME).install()).after(<span class="h-s">"DB"</span>)
+		.build();
+
 	<span class="h-k">public</span> <span class="h-k">static</span> <span class="h-k">void</span> load () {
 
-		Migration.install();                                  <span class="h-c">// before DBUtil.load</span>
-
-		<span class="h-c">// if it cannot connect, SqlExecuteException (DB_007) stops the startup</span>
-		DBUtil.load(Conf.conf().config(), Bootstrap.<span class="h-k">class</span>);
-
-		BatchTables.install(DBUtil.getMainDB());
-		<span class="h-k">new</span> MqQueue(NoticeExecutor.QUEUE_NAME).install();
+		STARTUP.run();
 
 	}
 
 }
 </code></pre>
+<p><code>Startup</code> <strong>only runs what you wrote, in the order you wrote it</strong>: it neither reorders nor discovers steps.
+Write ordering rules with <code>after</code>; break one and it throws before running anything
+(<a href="./execution">Execution model</a>).</p>
 <p><strong>Call the same thing from your tests.</strong> Set the tests up separately and you get the state
 where <strong>only the tests pass</strong> once an entry point changes.</p>
 <div class="callout callout-tip"><p class="callout-title">Tip</p>
@@ -377,6 +382,15 @@ The HTTP headers are visible at <code>onUpgrade</code> and nowhere else.</p>
 <h2 id="an-mq-message-ran-twice">An MQ message ran twice<a class="anchor" href="#an-mq-message-ran-twice">#</a></h2>
 <p><strong>Cause</strong>: that is how it is. Exactly-once cannot be built.</p>
 <p><strong>Fix</strong>: write it so that running it again changes nothing. <a href="./mq">MQ</a> has the details.</p>
+<h2 id="a-batch-failed-but-cron-sees-success">A batch failed, but cron sees success<a class="anchor" href="#a-batch-failed-but-cron-sees-success">#</a></h2>
+<p><strong>Cause</strong>: the exit code is decided with <code>result.isExecuted()</code>. It means &quot;it ran&quot;, so it is <code>true</code> even when the batch threw or was canceled.</p>
+<p><strong>Fix</strong>: use <code>System.exit(result.exitCode(ExitCodePolicy.completed_only))</code> (<a href="./batch">Batch</a>).</p>
+<h2 id="an-mcp-tool-does-not-run-and-says-the-arguments-are-wrong">An MCP tool does not run and says the arguments are wrong<a class="anchor" href="#an-mcp-tool-does-not-run-and-says-the-arguments-are-wrong">#</a></h2>
+<p><strong>Cause</strong>: since 3.6.0 a tool does not run when the arguments do not match its <code>inputSchema</code>.
+The usual three: a number sent as a string (<code>&quot;page&quot;:&quot;2&quot;</code>), <code>null</code> sent to mean &quot;not given&quot;,
+and an array of strings whose items are declared as <code>JsonSchema.object()</code>.</p>
+<p><strong>Fix</strong>: the response names each position and how to fix it. If the declaration is what is wrong, use <code>nullable()</code> or
+<code>JsonSchema.ofString()</code> (<a href="./mcp">MCP</a>).</p>
 <h2 id="a-hocon-comment-breaks-the-config">A HOCON comment breaks the config<a class="anchor" href="#a-hocon-comment-breaks-the-config">#</a></h2>
 <pre class="code"><code class="lang-text">Key '/' may not be followed by token: '*'
 </code></pre>
@@ -480,6 +494,8 @@ It drags <code>jimble-docs/src/main/jte/docs/</code> in with it.</p>
 			<li class="level-2"><a href="#the-sse-loop-never-ends">The SSE loop never ends</a></li>
 			<li class="level-2"><a href="#you-cannot-read-cookies-in-a-websocket">You cannot read cookies in a WebSocket</a></li>
 			<li class="level-2"><a href="#an-mq-message-ran-twice">An MQ message ran twice</a></li>
+			<li class="level-2"><a href="#a-batch-failed-but-cron-sees-success">A batch failed, but cron sees success</a></li>
+			<li class="level-2"><a href="#an-mcp-tool-does-not-run-and-says-the-arguments-are-wrong">An MCP tool does not run and says the arguments are wrong</a></li>
 			<li class="level-2"><a href="#a-hocon-comment-breaks-the-config">A HOCON comment breaks the config</a></li>
 			<li class="level-2"><a href="#jimblerun-says-no-main-manifest-attribute">jimbleRun says "no main manifest attribute"</a></li>
 			<li class="level-2"><a href="#gradle-will-not-start">Gradle will not start</a></li>

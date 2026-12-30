@@ -6,9 +6,11 @@
 使い方: jimble <コマンド>
 
   new <name>              プロジェクトの雛形を作る
-  migrate                 未適用のマイグレーションを適用する
-  migrateCheck            当たっているかを確かめる（DB には書かない）
-  codegen <source root>   テーブル定義のコードを生成する（例: src/main/java）
+  migrate                 未適用のマイグレーションを適用する（DB: 書込みあり）
+  migrateCheck            当たっているかを確かめる（DB: 読取りのみ）
+  codegen <source root>   テーブル定義のコードを生成する（例: src/main/java。DB: 書込みあり）
+  codegenReadOnly <source root>
+                          いまの DB から生成する（DB: 読取りのみ。未適用があれば警告）
   version                 版を表示する
 ```
 
@@ -18,8 +20,9 @@ The help text prints in Japanese. What each command does:
 |---|---|
 | `new <name>` | Write a project skeleton |
 | `migrate` | Apply the migrations that have not been applied yet |
-| `migrateCheck` | Check that the migrations have been applied (writes nothing) |
-| `codegen <source root>` | Generate the table definition code (`src/main/java`, say) |
+| `migrateCheck` | Check that the migrations have been applied (reads the DB only) |
+| `codegen <source root>` | Generate the table definition code (`src/main/java`, say). Writes to the DB: connecting creates the database and the framework tables if they are missing |
+| `codegenReadOnly <source root>` | Generate from the DB as it is now, reading only. Warns about pending migrations (since 3.6.0; see [From the CLI](./codegen#from-the-cli)) |
 | `version` | Print the version |
 
 ## Installing it
@@ -44,7 +47,7 @@ export PATH="$PWD/jimble-cli/build/install/jimble/bin:$PATH"
 
 ```bash
 $ jimble version
-jimble 3.5.1-SNAPSHOT
+jimble 3.6.1-SNAPSHOT
 ```
 
 If you would rather not type that every time, add the `export` above to your
@@ -68,7 +71,7 @@ ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
 ### Using a jimble you built yourself
 
 The `build.gradle.kts` that `jimble new` writes points at **the version the CLI
-was built from**. If that version is not published (`3.5.1-SNAPSHOT`, say),
+was built from**. If that version is not published (`3.6.1-SNAPSHOT`, say),
 **publish it locally first**.
 
 ```bash

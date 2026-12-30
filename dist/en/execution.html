@@ -313,7 +313,68 @@ Call it inside a <code>try</code> with <code>catch (Exception e)</code> and it i
 </tr>
 </tbody>
 </table>
-<p>Where you want to cap the number, use <code>VirtualThreadManager</code>.</p>
+<h2 id="running-work-in-parallel">Running work in parallel<a class="anchor" href="#running-work-in-parallel">#</a></h2>
+<p>To run slow waits side by side within one piece of work — separate databases, external APIs — use
+<code>VirtualThreadManager</code> (<code>io.jimble.util.thread</code>). For CPU-bound work use <code>ThreadManager</code>
+(a pool of platform threads). The two are used the same way.</p>
+<pre class="code"><code class="lang-java"><span class="h-k">try</span> (VirtualThreadManager threads = <span class="h-k">new</span> VirtualThreadManager(<span class="h-n">4</span>)) {
+
+	Future&lt;Integer&gt; stock = threads.submit(() -&gt; countStock());
+	Future&lt;Integer&gt; order = threads.submit(() -&gt; countOrder());
+
+	<span class="h-c">// 1つでも失敗・時間切れなら、ここで例外。先へ進まない</span>
+	threads.joinOrThrow(Duration.ofSeconds(<span class="h-n">10</span>));
+
+	<span class="h-k">int</span> total = stock.resultNow() + order.resultNow();
+	assertEquals(<span class="h-n">5</span>, total);
+
+}</code></pre>
+<p><strong>If <code>joinOrThrow</code> returns normally, everything you submitted succeeded</strong> (since 3.6.0).
+Otherwise it throws, and the type tells you what happened.</p>
+<table>
+<thead>
+<tr>
+<th>What happened</th>
+<th>Exception</th>
+<th>The remaining tasks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A task threw</td>
+<td><code>TaskFailedException</code></td>
+<td>Run to the end first, then it throws</td>
+</tr>
+<tr>
+<td>They did not finish in time</td>
+<td><code>TaskTimeoutException</code> (<code>unfinishedCount()</code>)</td>
+<td>Cancelled</td>
+</tr>
+<tr>
+<td>The waiting side was interrupted</td>
+<td><code>TaskInterruptedException</code> (the interrupt flag is restored)</td>
+<td>Cancelled</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Several failures are listed in submission order.</strong> The first is <code>getCause()</code>, the rest are <code>getSuppressed()</code>. <code>failures()</code> gives them all (up to 100; <code>failureCount()</code> is the full count)</li>
+<li><strong>Cancelling means interrupting.</strong> A task that ignores interrupts may keep running for a while after the exception</li>
+<li>A task you cancelled yourself with <code>Future.cancel</code> does not count as a failure. To give up on everything, call <code>cancelAll()</code></li>
+<li>Submitting after you started waiting, or after closing, throws <code>RejectedExecutionException</code></li>
+<li><strong>Forget <code>joinOrThrow</code> and <code>close()</code> throws</strong> (unfinished tasks are cancelled and you get an <code>IllegalStateException</code>; a failure nobody received gives a <code>TaskFailedException</code>)</li>
+</ul>
+<div class="callout callout-trap"><p class="callout-title">Trap</p>
+<p><strong><code>waitThread()</code> and <code>awaitTermination(...)</code> only look at whether the work ended.</strong> They return normally even when a task threw.
+If what follows assumes success, wait with <code>joinOrThrow</code>.
+It also collects failures from work submitted with <code>execute(...)</code>.</p>
+</div>
+<div class="callout callout-trap"><p class="callout-title">Trap</p>
+<p><strong>Neither <code>Context.current()</code> nor any <code>ScopedValue</code> is carried over to submitted work.</strong>
+A request's <code>Context</code> belongs to its own thread and is not built to be touched in parallel.
+<strong>Take the values you need out before submitting</strong> (the logged-in user's ID, say) and pass them in.
+Transactions are not carried over either: a <code>DB</code> you obtain inside uses a separate connection (one per task running in parallel).</p>
+</div>
 <div class="callout callout-note"><p class="callout-title">Note</p>
 <p>The <code>n</code> in <code>VirtualThreadManager(n)</code> is how many <strong>run at once</strong>.
 The semaphore is acquired after the virtual thread has been started, so the
@@ -355,6 +416,53 @@ Send a finite amount, close, and let the client reconnect (<a href="./sse">SSE</
 </tr>
 </tbody>
 </table>
+<h2 id="starting-up">Starting up<a class="anchor" href="#starting-up">#</a></h2>
+<p>Write what startup needs in a <code>Startup</code>, <strong>in the order it should run</strong>, and call the same one from every
+entry point: web, batch, scheduler and tests.</p>
+<pre class="code"><code class="lang-java"><span class="h-k">public</span> <span class="h-k">static</span> <span class="h-k">final</span> Startup STARTUP = Startup.named(<span class="h-s">"app"</span>)
+	.step(<span class="h-s">"migration"</span>, Migration::install)
+	.step(<span class="h-s">"DB"</span>, () -&gt; DBUtil.load(Conf.conf().config(), App.<span class="h-k">class</span>), DBUtil::stop).after(<span class="h-s">"migration"</span>)
+	.step(<span class="h-s">"queue table"</span>, () -&gt; <span class="h-k">new</span> MqQueue(<span class="h-s">"notice"</span>).install()).after(<span class="h-s">"DB"</span>)
+	.build();
+
+<span class="h-k">public</span> <span class="h-k">static</span> <span class="h-k">void</span> main (String[] args) {
+	STARTUP.run();
+	JimbleServer.start(<span class="h-k">new</span> App());
+}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Order</td>
+<td><strong>Steps run in the order you wrote them.</strong> <code>after</code> does not reorder; it states what must come earlier</td>
+</tr>
+<tr>
+<td>Checking first</td>
+<td><code>preflight()</code> returns every wrong order, missing step and duplicate name, and runs nothing. <code>run()</code> checks too, and throws before starting</td>
+</tr>
+<tr>
+<td>Checking it is done</td>
+<td><code>require(&quot;DB&quot;)</code> throws unless that step is done. <code>states()</code> gives the state of each step</td>
+</tr>
+<tr>
+<td>Running twice</td>
+<td>Throws. Where it was first run is in the cause (Caused by)</td>
+</tr>
+<tr>
+<td>Failing halfway</td>
+<td>The cleanups (third argument of <code>step</code>) of finished steps run in reverse, then the original exception is thrown. Cleanup failures are attached as suppressed</td>
+</tr>
+</tbody>
+</table>
+<p>Closing what <code>run()</code> returns runs the cleanups in reverse. Leave it open if the app keeps running.
+<strong>The cleanups do not run by themselves when the process ends</strong> (the DB pool and the server register
+themselves with <code>Shutdown</code>, below).</p>
 <h2 id="shutting-down">Shutting down<a class="anchor" href="#shutting-down">#</a></h2>
 <p>You hand your shutdown to one place (<code>Shutdown</code>).</p>
 <pre class="code"><code class="lang-java">Shutdown.add(<span class="h-s">"my worker"</span>, worker::stop);
@@ -413,8 +521,10 @@ It is called in reverse registration order, and one failure still folds up the r
 			<li class="level-3"><a href="#once-it-is-sent-it-stops-is-decided-in-one-place">"Once it is sent, it stops" is decided in one place</a></li>
 			<li class="level-3"><a href="#executor">Executor</a></li>
 			<li class="level-2"><a href="#what-runs-on-which-thread">What runs on which thread</a></li>
+			<li class="level-2"><a href="#running-work-in-parallel">Running work in parallel</a></li>
 			<li class="level-2"><a href="#what-runs-out-is-not-threads-it-is-the-connection-pool">What runs out is not threads, it is the connection pool</a></li>
 			<li class="level-2"><a href="#things-to-watch-with-virtual-threads">Things to watch with virtual threads</a></li>
+			<li class="level-2"><a href="#starting-up">Starting up</a></li>
 			<li class="level-2"><a href="#shutting-down">Shutting down</a></li>
 		</ul>
 	</nav>

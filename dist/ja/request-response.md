@@ -28,6 +28,25 @@
 **利用者の入力は、先に [検証](./validation) を通してください。**通さずに読んで例外になると 500 です。
 既定値を渡す形（`getInt("page", 1)`）は、無い・空欄のときだけ既定値を返します。
 
+### 型と読む場所を決めて読む
+
+**利用者の入力は、`Input` で読むと検査と取り出しが1つの定義で済みます**（3.6.0）。書いた口からしか読まず、誤りはまとめて 422 です。
+
+```java
+post("/items/{id}", context -> {
+
+	InputValues in = Input.of(context.request())
+		.path(ID)       // InputField.int64("id").required().min(1L)
+		.json(QTY)      // InputField.int32("qty").required().range(1, 9)
+		.validate();    // 違反があれば、まとめて 422
+
+	context.response().json("id", in.get(ID)).json("qty", in.get(QTY));
+
+});
+```
+
+項目の作り方、必須・範囲・一覧、`null` と空欄と `0` の区別は [検証](./validation) の「型付きの入力」にあります。
+
 ### クエリとフォームの値の型
 
 **`bodyQuery()` と `bodyForm()` の値は、1つでもリストです**（`?status=published` は `["published"]`、`?e=` は `[""]`）。
@@ -98,7 +117,7 @@ items[].price=100        末尾に足す
 ```
 
 `[ ]` の中が数字なら添字、空なら追加、それ以外なら名前です。
-JSON の本文と混ざったときは、フォームの値が JSON を上書きします。
+JSON の本文と混ざったときは、JSON の値がフォームの値を上書きします。
 
 ## 検証する
 

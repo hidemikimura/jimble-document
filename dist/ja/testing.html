@@ -233,7 +233,7 @@ main を試す場合は本体をローカルへ publish し、<code>gradle/libs.
 <code>jimble-web</code> と <code>jimble-test</code> の両方に指定してください（<a href="./cli#手元でビルドした-jimble-を使うとき">CLI</a>）。</p>
 </div>
 <pre class="code"><code class="lang-kotlin"><span class="h-k">dependencies</span> {
-	testImplementation(<span class="h-s">"io.jimble:jimble-test:3.5.0"</span>)   <span class="h-c">// jimble-web と同じ版</span>
+	testImplementation(<span class="h-s">"io.jimble:jimble-test:3.6.0"</span>)   <span class="h-c">// jimble-web と同じ版</span>
 
 	testImplementation(platform(<span class="h-s">"org.junit:junit-bom:6.1.3"</span>))
 	testImplementation(<span class="h-s">"org.junit.jupiter:junit-jupiter"</span>)
@@ -284,6 +284,10 @@ jimble のほかのモジュールは、このモジュールに依存してい�
 <tr>
 <td>設定を差し替える</td>
 <td><code>TestConf.with(&quot;...&quot;)</code></td>
+</tr>
+<tr>
+<td>用意したものをまとめて片付ける</td>
+<td><code>TestFixture.open(it -&gt; { ... })</code></td>
 </tr>
 </tbody>
 </table>
@@ -423,26 +427,22 @@ db {
 }
 </code></pre>
 <h3 id="立ち上げる">立ち上げる<a class="anchor" href="#立ち上げる">#</a></h3>
-<pre class="code"><code class="lang-java"><span class="h-a">@BeforeAll</span>
+<pre class="code"><code class="lang-java"><span class="h-c">/* 用意したものを、逆の順にまとめて片付ける */</span>
+<span class="h-a">@AutoClose</span>
+<span class="h-k">private</span> <span class="h-k">static</span> TestFixture fixture;
+
+<span class="h-k">private</span> <span class="h-k">static</span> TestServer server;
+
+<span class="h-a">@BeforeAll</span>
 <span class="h-k">static</span> <span class="h-k">void</span> startServer () {
 
 	Conf.reload();
 
-	<span class="h-c">// 本番の入口と同じものを呼ぶ（Migration.install と DBUtil.load が入っている）</span>
-	Bootstrap.load();
-
-	server = TestServer.start(<span class="h-k">new</span> FormsApp());
-
-}
-
-<span class="h-a">@AfterAll</span>
-<span class="h-k">static</span> <span class="h-k">void</span> stopServer () {
-
-	<span class="h-k">if</span> (server != <span class="h-k">null</span>) {
-		server.close();
-	}
-
-	DBUtil.stop();
+	fixture = TestFixture.open(it -&gt; {
+		<span class="h-c">// 本番の入口と同じ手順（書いた順に走り、閉じるときに DB も止まる）</span>
+		it.startup(Bootstrap.STARTUP);
+		server = it.server(<span class="h-k">new</span> FormsApp());
+	});
 
 }</code></pre>
 <p>順番が決まっています。</p>
@@ -452,8 +452,59 @@ db {
 <li><code>DBUtil.load(...)</code> — 接続する</li>
 <li><code>TestServer.start(app)</code></li>
 </ol>
-<p><strong>サーバーを閉じてから <code>DBUtil.stop()</code> です。</strong>
-<code>@AutoClose</code> は <code>@AfterAll</code> のあとに閉じるので、DB を使うテストでは <code>@AfterAll</code> に2つ並べます。</p>
+<p>2 と 3 は、アプリの起動の手順（<a href="./execution"><code>Startup</code></a>）に書いてあるものをそのまま使います。</p>
+<p><code>TestFixture</code> は、<strong>ここから用意したものだけ</strong>を、用意した順の逆に片付けます（サーバーを閉じてから DB を止める、も守られます）。</p>
+<table>
+<thead>
+<tr>
+<th>用意するもの</th>
+<th>書き方</th>
+<th>片付け</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>設定</td>
+<td><code>it.conf(&quot;...&quot;)</code></td>
+<td>前の設定に戻す</td>
+</tr>
+<tr>
+<td>起動の手順</td>
+<td><code>it.startup(Bootstrap.STARTUP)</code></td>
+<td>手順に書いた片付けを走らせる</td>
+</tr>
+<tr>
+<td>サーバー</td>
+<td><code>it.server(new App())</code></td>
+<td>止める</td>
+</tr>
+<tr>
+<td>メール</td>
+<td><code>it.mail()</code>（送らずに溜めた一覧が返る）</td>
+<td>前の送り先に戻す</td>
+</tr>
+<tr>
+<td>トレース</td>
+<td><code>it.tracer(...)</code></td>
+<td>前のものに戻す</td>
+</tr>
+<tr>
+<td>ほかに差し替えるもの</td>
+<td><code>it.swap(&quot;名前&quot;, AppClock::replace, 値)</code></td>
+<td>前のものに戻す</td>
+</tr>
+<tr>
+<td>自分で用意したもの</td>
+<td><code>it.own(&quot;名前&quot;, 片付け)</code></td>
+<td>渡した片付けを走らせる</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>用意の途中で失敗したら、そこまでを片付けて元の例外を投げます。片付けが1つ失敗しても残りを片付け、失敗はどれも残します（suppressed）</li>
+<li>**同時に開けるのは1つです。**入れ子や、並べて走らせたテストからの2つ目は例外になります</li>
+<li>**もとからあるものには触りません。**よそで繋いだ DB は止めず、表も空にしません</li>
+</ul>
 <h3 id="表を空にする">表を空にする<a class="anchor" href="#表を空にする">#</a></h3>
 <pre class="code"><code class="lang-java"><span class="h-a">@BeforeEach</span>
 <span class="h-k">void</span> clean () {

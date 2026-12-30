@@ -326,20 +326,24 @@ String same = row.getString(Post.title);</code></pre>
 <p><strong>対処</strong>: <strong>起動時に用意するものは1か所にまとめ、どの入口もそれを呼んでください。</strong></p>
 <pre class="code"><code class="lang-java"><span class="h-k">public</span> <span class="h-k">final</span> <span class="h-k">class</span> Bootstrap {
 
+	<span class="h-k">public</span> <span class="h-k">static</span> <span class="h-k">final</span> Startup STARTUP = Startup.named(<span class="h-s">"app"</span>)
+		.step(<span class="h-s">"設定"</span>, () -&gt; ConfCheck.enforce(WebConfSchema.schema(), MqConfSchema.schema(), BatchConfSchema.schema()))
+		.step(<span class="h-s">"マイグレーション"</span>, Migration::install)
+		.step(<span class="h-s">"DB"</span>, () -&gt; DBUtil.load(Conf.conf().config(), Bootstrap.<span class="h-k">class</span>), DBUtil::stop).after(<span class="h-s">"マイグレーション"</span>)
+		.step(<span class="h-s">"バッチの表"</span>, () -&gt; BatchTables.install(DBUtil.getMainDB())).after(<span class="h-s">"DB"</span>)
+		.step(<span class="h-s">"キューの表"</span>, () -&gt; <span class="h-k">new</span> MqQueue(NoticeExecutor.QUEUE_NAME).install()).after(<span class="h-s">"DB"</span>)
+		.build();
+
 	<span class="h-k">public</span> <span class="h-k">static</span> <span class="h-k">void</span> load () {
 
-		Migration.install();                                  <span class="h-c">// DBUtil.load より前</span>
-
-		<span class="h-c">// 繋がらなければ SqlExecuteException（DB_007）で起動が止まる</span>
-		DBUtil.load(Conf.conf().config(), Bootstrap.<span class="h-k">class</span>);
-
-		BatchTables.install(DBUtil.getMainDB());
-		<span class="h-k">new</span> MqQueue(NoticeExecutor.QUEUE_NAME).install();
+		STARTUP.run();
 
 	}
 
 }
 </code></pre>
+<p><code>Startup</code> は<strong>書いた順に走るだけ</strong>で、並べ替えも、探して足すこともしません。順番の決まりは <code>after</code> に書きます。
+守られていなければ、1つも走らせずに例外になります（<a href="./execution">実行モデル</a>）。</p>
 <p>**テストからも同じものを呼んでください。**テストだけ別に用意すると、
 入口が変わったときに<b>テストだけ通る</b>状態になります。</p>
 <div class="callout callout-tip"><p class="callout-title">こつ</p>
@@ -369,6 +373,15 @@ HTTP のヘッダが見えるのは <code>onUpgrade</code> の時点だけです
 <h2 id="mq-が2回実行された">MQ が2回実行された<a class="anchor" href="#mq-が2回実行された">#</a></h2>
 <p><strong>原因</strong>: そういうものです。「ちょうど1回」は作れません。</p>
 <p><strong>対処</strong>: 何度やっても同じになるように書いてください。詳しくは <a href="./mq">MQ</a>。</p>
+<h2 id="バッチが失敗したのにcron-からは成功に見える">バッチが失敗したのに、cron からは成功に見える<a class="anchor" href="#バッチが失敗したのにcron-からは成功に見える">#</a></h2>
+<p><strong>原因</strong>: 終了コードを <code>result.isExecuted()</code> で決めている。「走ったか」なので、例外で終わっても中断されても <code>true</code> です。</p>
+<p><strong>対処</strong>: <code>System.exit(result.exitCode(ExitCodePolicy.completed_only))</code> にします（<a href="./batch">バッチ</a>）。</p>
+<h2 id="mcp-のツールが引数が正しくないで動かない">MCP のツールが「引数が正しくない」で動かない<a class="anchor" href="#mcp-のツールが引数が正しくないで動かない">#</a></h2>
+<p><strong>原因</strong>: 3.6.0 から、宣言（<code>inputSchema</code>）に合わない引数ではツールを動かしません。
+多いのは、数を文字列で送っている（<code>&quot;page&quot;:&quot;2&quot;</code>）、省略のつもりで <code>null</code> を送っている、
+文字列の配列の中身を <code>JsonSchema.object()</code> と宣言している、の3つです。</p>
+<p><strong>対処</strong>: 応答に位置と直し方が出ます。宣言のほうが違うなら <code>nullable()</code> や <code>JsonSchema.ofString()</code> で直します
+（<a href="./mcp">MCP</a>）。</p>
 <h2 id="hocon-のコメントで落ちる">HOCON のコメントで落ちる<a class="anchor" href="#hocon-のコメントで落ちる">#</a></h2>
 <pre class="code"><code class="lang-text">Key '/' may not be followed by token: '*'
 </code></pre>
@@ -473,6 +486,8 @@ HTTP のヘッダが見えるのは <code>onUpgrade</code> の時点だけです
 			<li class="level-2"><a href="#sse-のループが終わらない">SSE のループが終わらない</a></li>
 			<li class="level-2"><a href="#websocket-で-cookie-が読めない">WebSocket で Cookie が読めない</a></li>
 			<li class="level-2"><a href="#mq-が2回実行された">MQ が2回実行された</a></li>
+			<li class="level-2"><a href="#バッチが失敗したのにcron-からは成功に見える">バッチが失敗したのに、cron からは成功に見える</a></li>
+			<li class="level-2"><a href="#mcp-のツールが引数が正しくないで動かない">MCP のツールが「引数が正しくない」で動かない</a></li>
 			<li class="level-2"><a href="#hocon-のコメントで落ちる">HOCON のコメントで落ちる</a></li>
 			<li class="level-2"><a href="#jimblerun-でメインマニフェスト属性がありません">jimbleRun で「メイン・マニフェスト属性がありません」</a></li>
 			<li class="level-2"><a href="#gradle-が起動しない">Gradle が起動しない</a></li>

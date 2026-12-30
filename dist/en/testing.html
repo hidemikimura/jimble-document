@@ -233,7 +233,7 @@ To try main, publish the framework to your local Maven
 repository and use the version in <code>gradle/libs.versions.toml</code> for both <code>jimble-web</code> and <code>jimble-test</code> (see <a href="./cli">CLI</a>).</p>
 </div>
 <pre class="code"><code class="lang-kotlin"><span class="h-k">dependencies</span> {
-	testImplementation(<span class="h-s">"io.jimble:jimble-test:3.5.0"</span>)   <span class="h-c">// same version as jimble-web</span>
+	testImplementation(<span class="h-s">"io.jimble:jimble-test:3.6.0"</span>)   <span class="h-c">// same version as jimble-web</span>
 
 	testImplementation(platform(<span class="h-s">"org.junit:junit-bom:6.1.3"</span>))
 	testImplementation(<span class="h-s">"org.junit.jupiter:junit-jupiter"</span>)
@@ -284,6 +284,10 @@ No other jimble module depends on it.</p>
 <tr>
 <td>Swap in configuration</td>
 <td><code>TestConf.with(&quot;...&quot;)</code></td>
+</tr>
+<tr>
+<td>Clean up everything you set up</td>
+<td><code>TestFixture.open(it -&gt; { ... })</code></td>
 </tr>
 </tbody>
 </table>
@@ -432,26 +436,22 @@ db {
 }
 </code></pre>
 <h3 id="bringing-it-up">Bringing it up<a class="anchor" href="#bringing-it-up">#</a></h3>
-<pre class="code"><code class="lang-java"><span class="h-a">@BeforeAll</span>
+<pre class="code"><code class="lang-java"><span class="h-c">/* 用意したものを、逆の順にまとめて片付ける */</span>
+<span class="h-a">@AutoClose</span>
+<span class="h-k">private</span> <span class="h-k">static</span> TestFixture fixture;
+
+<span class="h-k">private</span> <span class="h-k">static</span> TestServer server;
+
+<span class="h-a">@BeforeAll</span>
 <span class="h-k">static</span> <span class="h-k">void</span> startServer () {
 
 	Conf.reload();
 
-	<span class="h-c">// 本番の入口と同じものを呼ぶ（Migration.install と DBUtil.load が入っている）</span>
-	Bootstrap.load();
-
-	server = TestServer.start(<span class="h-k">new</span> FormsApp());
-
-}
-
-<span class="h-a">@AfterAll</span>
-<span class="h-k">static</span> <span class="h-k">void</span> stopServer () {
-
-	<span class="h-k">if</span> (server != <span class="h-k">null</span>) {
-		server.close();
-	}
-
-	DBUtil.stop();
+	fixture = TestFixture.open(it -&gt; {
+		<span class="h-c">// 本番の入口と同じ手順（書いた順に走り、閉じるときに DB も止まる）</span>
+		it.startup(Bootstrap.STARTUP);
+		server = it.server(<span class="h-k">new</span> FormsApp());
+	});
 
 }</code></pre>
 <p>The order is fixed.</p>
@@ -462,8 +462,60 @@ the configuration is read, so read it again</li>
 <li><code>DBUtil.load(...)</code> — connect</li>
 <li><code>TestServer.start(app)</code></li>
 </ol>
-<p><strong>Close the server, then call <code>DBUtil.stop()</code>.</strong> <code>@AutoClose</code> runs after <code>@AfterAll</code>, so
-in DB tests put both in <code>@AfterAll</code>.</p>
+<p>Steps 2 and 3 come straight from the app's own startup steps (<a href="./execution"><code>Startup</code></a>).</p>
+<p><code>TestFixture</code> cleans up <strong>only what was set up through it</strong>, in reverse order
+(so the server closes before the DB stops).</p>
+<table>
+<thead>
+<tr>
+<th>What to set up</th>
+<th>How</th>
+<th>Cleanup</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Configuration</td>
+<td><code>it.conf(&quot;...&quot;)</code></td>
+<td>Puts the previous configuration back</td>
+</tr>
+<tr>
+<td>Startup steps</td>
+<td><code>it.startup(Bootstrap.STARTUP)</code></td>
+<td>Runs the cleanups written in the steps</td>
+</tr>
+<tr>
+<td>Server</td>
+<td><code>it.server(new App())</code></td>
+<td>Stops it</td>
+</tr>
+<tr>
+<td>Mail</td>
+<td><code>it.mail()</code> (returns the unsent, collected messages)</td>
+<td>Puts the previous transport back</td>
+</tr>
+<tr>
+<td>Tracing</td>
+<td><code>it.tracer(...)</code></td>
+<td>Puts the previous one back</td>
+</tr>
+<tr>
+<td>Anything else you swap</td>
+<td><code>it.swap(&quot;name&quot;, AppClock::replace, value)</code></td>
+<td>Puts the previous one back</td>
+</tr>
+<tr>
+<td>Anything you set up yourself</td>
+<td><code>it.own(&quot;name&quot;, cleanup)</code></td>
+<td>Runs that cleanup</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>If setup fails halfway, what was done so far is cleaned up and the original exception is thrown. One failing cleanup does not stop the rest, and every failure is kept (suppressed)</li>
+<li><strong>Only one can be open at a time.</strong> A nested one, or a second one from a parallel test, throws</li>
+<li><strong>It leaves alone what was already there.</strong> It does not stop a DB connected elsewhere, and does not empty tables</li>
+</ul>
 <h3 id="emptying-tables">Emptying tables<a class="anchor" href="#emptying-tables">#</a></h3>
 <pre class="code"><code class="lang-java"><span class="h-a">@BeforeEach</span>
 <span class="h-k">void</span> clean () {

@@ -288,9 +288,129 @@ One sentence saying it cannot return history or forecasts cuts out a lot of poin
 	<span class="h-k">return</span> JsonSchema.<span class="h-k">object</span>()
 		.string(<span class="h-s">"title"</span>, <span class="h-s">"タイトル（%d 文字まで）"</span>.formatted(MAX_TITLE)).required()
 		.string(<span class="h-s">"body"</span>, <span class="h-s">"本文"</span>)
-		.bool(<span class="h-s">"published"</span>, <span class="h-s">"すぐ公開するか（既定は非公開）"</span>);
+		.bool(<span class="h-s">"published"</span>, <span class="h-s">"すぐ公開するか（既定は非公開）"</span>)
+		.additionalProperties(<span class="h-k">false</span>);
 
 }</code></pre>
+<h2 id="arguments-are-checked-before-the-tool-runs">Arguments are checked before the tool runs<a class="anchor" href="#arguments-are-checked-before-the-tool-runs">#</a></h2>
+<p><strong>A tool does not run when its arguments do not match the declaration</strong> (since 3.6.0; up to 3.5 only the presence of <code>required</code> was checked).
+Violations come back together (up to 20) as <code>isError</code>, each with its position and how to fix it. <strong>The argument values are never included</strong> (only the type name and length). The messages are in Japanese.</p>
+<pre class="code"><code class="lang-text">引数が正しくないので、ツールは実行していません。次を直して呼び直してください:
+- page: integer が要りますが string（1 文字） です。引用符を付けずに数で渡してください
+- items[2].count: 1 以上にしてください
+- kind: 決まった値のどれかにしてください: new, used
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Declaration</th>
+<th>What is checked</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>string</code> / <code>integer</code> / <code>number</code> / <code>bool</code> / <code>array</code> / <code>object</code></td>
+<td>The type, <strong>without coercion</strong> (<code>&quot;1&quot;</code> is not an integer). <code>1.0</code> is an integer</td>
+</tr>
+<tr>
+<td><code>required()</code></td>
+<td>The key is present</td>
+</tr>
+<tr>
+<td><code>nullable()</code></td>
+<td>Only these accept <code>null</code>. Otherwise <code>null</code> is a violation (leaving the key out is fine)</td>
+</tr>
+<tr>
+<td><code>min</code> / <code>max</code></td>
+<td>A numeric range, inclusive. <strong>Has no effect on string length</strong></td>
+</tr>
+<tr>
+<td><code>options(...)</code></td>
+<td>The string equals one of the values</td>
+</tr>
+<tr>
+<td><code>additionalProperties(false)</code></td>
+<td>Rejects undeclared keys. Without it they pass (<code>JsonSchema.empty()</code> rejects them). Does not reach into nested objects</td>
+</tr>
+</tbody>
+</table>
+<p>When an array holds strings or numbers, pass <code>JsonSchema.ofString()</code> / <code>ofInteger()</code> / <code>ofNumber()</code> / <code>ofBool()</code>.</p>
+<pre class="code"><code class="lang-java">JsonSchema.<span class="h-k">object</span>()
+	.array(<span class="h-s">"tags"</span>, <span class="h-s">"Tags"</span>, JsonSchema.ofString().options(<span class="h-s">"java"</span>, <span class="h-s">"db"</span>)).required()
+	.string(<span class="h-s">"note"</span>, <span class="h-s">"Note"</span>).nullable()
+	.additionalProperties(<span class="h-k">false</span>);
+</code></pre>
+<p><code>pattern</code>, <code>format</code>, <code>maxLength</code>, <code>oneOf</code> and <code>$ref</code> cannot be written (so nothing is declared that is not checked).
+If you need them, check inside the tool and return <code>ToolResult.error</code>.</p>
+<p><strong>A condition that is declared but has no effect is reported as a WARN when the first list or call arrives</strong> (for a <code>RouteTool</code>, on registration) (<code>max</code> on a string, <code>options</code> on an integer, a path <code>{name}</code> missing from <code>input</code>, and so on).
+Assert in a test that there are none, or set <code>mcp.strict_schema = true</code> to make registration fail.</p>
+<pre class="code"><code class="lang-java">assertEquals(Map.of(), <span class="h-k">new</span> BlogMcp().registry().schemaProblems());</code></pre>
+<p>If <code>arguments</code> is not an object, that is a protocol error (<code>-32602</code>), not a tool error.</p>
+<h3 id="receiving-decimals-without-rounding">Receiving decimals without rounding<a class="anchor" href="#receiving-decimals-without-rounding">#</a></h3>
+<p>By default a JSON decimal is read as a <code>Double</code>: <code>12345678901234.5678</code> becomes <code>12345678901234.568</code>, and a value exactly equal to <code>max</code> can be rejected as too large.
+For money, set <code>mcp.exact_decimals = true</code> (from 3.6.0; default <code>false</code>).</p>
+<ul>
+<li>The tool receives a <code>BigDecimal</code> with the digits and scale as written. Read it with <code>arguments.getBigDecimal(&quot;amount&quot;)</code>. <code>min</code> / <code>max</code> are compared without rounding too</li>
+<li>A <code>RouteTool</code> rounds neither the value it passes to the API nor the one it returns in <code>structuredContent</code>. <strong>If the API itself reads the body with <code>bodyJson()</code>, it becomes a <code>Double</code> there</strong>, so read it with <code>InputField.decimal(...)</code> of <code>Input</code></li>
+<li>Integers keep their types (only <code>1.0</code> and <code>1e1</code> become <code>BigDecimal</code>; <code>getInt</code> still reads them)</li>
+<li>A tool that does <code>(Double) arguments.get(&quot;amount&quot;)</code> fails with a <code>ClassCastException</code>. Change it to <code>getDouble</code> or <code>getBigDecimal</code> first</li>
+</ul>
+<h3 id="upgrading-from-35">Upgrading from 3.5<a class="anchor" href="#upgrading-from-35">#</a></h3>
+<p>These calls used to pass and are now rejected.</p>
+<table>
+<thead>
+<tr>
+<th>What was sent</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Numbers or booleans as strings (<code>&quot;page&quot;:&quot;2&quot;</code>)</td>
+<td>Fix the caller, or declare it as <code>string</code> if a string is what you want</td>
+</tr>
+<tr>
+<td><code>null</code> meaning &quot;not given&quot;</td>
+<td>Leave the key out, or add <code>nullable()</code></td>
+</tr>
+<tr>
+<td>An array of strings whose items were declared as <code>JsonSchema.object()</code></td>
+<td>Use <code>JsonSchema.ofString()</code></td>
+</tr>
+<tr>
+<td>Arguments to a <code>RouteTool</code> without <code>input(...)</code></td>
+<td>Declare them in <code>input(...)</code></td>
+</tr>
+</tbody>
+</table>
+<p>A tool you cannot fix right away can go back to the old behavior on its own: <code>.validatesInput(false)</code> on a <code>RouteTool</code>,
+or return <code>false</code> from <code>validatesInput()</code> in a tool you wrote. <code>mcp.validate_input = false</code> turns it off for all tools.</p>
+<h3 id="checking-results-against-the-declaration">Checking results against the declaration<a class="anchor" href="#checking-results-against-the-declaration">#</a></h3>
+<p>For a tool with an <code>outputSchema()</code>, the <code>structuredContent</code> of a successful result can be checked too.</p>
+<table>
+<thead>
+<tr>
+<th><code>mcp.validate_output</code></th>
+<th>On a mismatch</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>off</code></td>
+<td>Not checked</td>
+</tr>
+<tr>
+<td><code>warn</code></td>
+<td>Logs a WARN. The result is returned as is</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td>Logs an ERROR. Returns <code>isError</code> instead of the result (for tests)</td>
+</tr>
+</tbody>
+</table>
+<p>When not set, it is <strong><code>warn</code> in the local environment and <code>off</code> elsewhere</strong>. The check happens after the tool has run,
+so rejecting in production would not undo any side effect; it would only cost one more JSON conversion.</p>
 <h2 id="returning-a-failure">Returning a failure<a class="anchor" href="#returning-a-failure">#</a></h2>
 <p>There are two kinds of failure.</p>
 <table>
@@ -542,6 +662,10 @@ hand the result to someone else</li>
 	allowed_origins = [<span class="h-s">"https://example.com"</span>]
 	page_size       = <span class="h-n">100</span>
 	instructions    = <span class="h-s">"Search and post articles"</span>
+	validate_input  = <span class="h-k">true</span>      <span class="h-c"># check arguments before the tool runs (default true)</span>
+	validate_output = warn      <span class="h-c"># check results against outputSchema (off / warn / error; by default warn only locally)</span>
+	strict_schema   = <span class="h-k">false</span>     <span class="h-c"># fail registration on conditions that have no effect (default false: WARN only)</span>
+	exact_decimals  = <span class="h-k">false</span>     <span class="h-c"># keep decimals as written instead of Double (default false)</span>
 }
 </code></pre>
 <h2 id="always-configure-origin">Always configure Origin<a class="anchor" href="#always-configure-origin">#</a></h2>
@@ -574,7 +698,7 @@ Put it inside the MCP class, or put <code>before</code> and <code>install</code>
 </div>
 <p>Cancelling a subscription (<code>subscriptions/listen</code>) is accepted <strong>only from the same source address, <code>Authorization</code> and cookies that opened it</strong> (2.2.3+).
 An unauthenticated <code>/mcp</code> called from the same source address cannot tell callers apart.</p>
-<p><strong>A tool's <code>inputSchema</code> only enforces <code>required</code>.</strong> Check types, ranges, <code>enum</code> and extra arguments inside the tool (<code>Validation</code> helps).</p>
+<p><strong>Checking arguments does not replace authorization.</strong> <code>inputSchema</code> only checks the shape. Whether this caller may touch that post is for the tool to decide.</p>
 <h2 id="connecting-to-it">Connecting to it<a class="anchor" href="#connecting-to-it">#</a></h2>
 <pre class="code"><code class="lang-json">{
 	<span class="h-s">"mcpServers"</span>: {
@@ -636,6 +760,10 @@ Put anything you want the model to read into the structured value</li>
 		<ul>
 			<li class="level-2"><a href="#listing-what-you-expose">Listing what you expose</a></li>
 			<li class="level-2"><a href="#writing-a-tool">Writing a tool</a></li>
+			<li class="level-2"><a href="#arguments-are-checked-before-the-tool-runs">Arguments are checked before the tool runs</a></li>
+			<li class="level-3"><a href="#receiving-decimals-without-rounding">Receiving decimals without rounding</a></li>
+			<li class="level-3"><a href="#upgrading-from-35">Upgrading from 3.5</a></li>
+			<li class="level-3"><a href="#checking-results-against-the-declaration">Checking results against the declaration</a></li>
 			<li class="level-2"><a href="#returning-a-failure">Returning a failure</a></li>
 			<li class="level-2"><a href="#exposing-an-api-you-already-have">Exposing an API you already have</a></li>
 			<li class="level-3"><a href="#where-each-argument-goes">Where each argument goes</a></li>

@@ -693,6 +693,25 @@ versions (`getIntObject` and friends) or `isNull(key)`. See [Utilities](./util).
 instead of quietly becoming `0`. **Run user input through [validation](./validation) first.** Read it unchecked and the
 exception becomes a 500. The form that takes a default (`getInt("page", 1)`) returns the default only when the key is missing or blank.
 
+### Reading with a type and a source
+
+**Read user input with `Input`, and one definition covers both the check and the read** (3.6.0). It reads only from the source you name, and all errors come back in one 422.
+
+```java
+post("/items/{id}", context -> {
+
+	InputValues in = Input.of(context.request())
+		.path(ID)       // InputField.int64("id").required().min(1L)
+		.json(QTY)      // InputField.int32("qty").required().range(1, 9)
+		.validate();    // 違反があれば、まとめて 422
+
+	context.response().json("id", in.get(ID)).json("qty", in.get(QTY));
+
+});
+```
+
+How to build fields, required values, ranges, lists, and how `null`, blank and `0` are told apart: "Typed input" in [Validation](./validation).
+
 ### The types of query and form values
 
 **Values in `bodyQuery()` and `bodyForm()` are lists, even when there is only one** (`?status=published` is `["published"]`, `?e=` is `[""]`).
@@ -763,7 +782,7 @@ items[].price=100        appends to the end
 ```
 
 A number inside `[ ]` is an index, empty means append, anything else is a name.
-When form values and a JSON body collide, the form values overwrite the JSON.
+When form values and a JSON body collide, the JSON values overwrite the form values.
 
 ## Validating
 
@@ -1134,11 +1153,18 @@ They run in the order you stacked them and **stop at the first failure** (one er
 | Character count | `textLength(min, max)` / `textLengthMin(min)` / `textLengthMax(max)` |
 | Byte length | `textByteLength(min, max[, charset])` / `textByteLengthMin` / `textByteLengthMax` (UTF-8 by default) |
 | Numbers | `integer()` / `integer(min, max)` / `integerMin` / `integerMax` / `number()` / `number(min, max)` / `numberMin` / `numberMax` |
+| Typed numbers (3.6.0) | `int32()` / `int32(min, max)` / `int64()` / `int64(min, max)` / `decimal()` / `decimal(precision, scale[, min, max])` |
 | Format | `bool()` / `email()` / `url()` / `domain()` / `date()` / `date(format)` / `regex(regex)` / `enumType(Class)` |
 | Character classes | `characterType(CharacterType[])` / `characterType(Character[])` / both |
 | Your own | `custom(IValidator)` |
 | Conditional | `insertRequired()` |
-| Number of values | `single()` (3.2.0) |
+| Number of values | `single()` (3.2.0) / `multiple()` (3.6.0) |
+
+> [!NOTE]
+> **`integer()` accepts the whole range of a long.** `"2147483648"` passes, and then `getInt` fails (500).
+> Use **`int32()`** for a field you read with `getInt`, `int64()` for `getLong` and `decimal()` for `getBigDecimal` (3.6.0).
+> A value that passes can always be read by the matching getter. All three include `single()`; add `multiple()` after them to take a list.
+> To fix where the value is read from as well, see "Typed input" below.
 
 > [!NOTE]
 > **Everything other than `empty()` lets empty through.**
@@ -1200,7 +1226,36 @@ Data messages = ValidationMessages.toMessages(errors);
 - **A field that was not sent fails only the rules with `empty()` (`required()`) in them.** Other rules do not look at it
 - A rule with `insertRequired()` means "required on insert; on update, checked only when sent" (see "Required only on insert" below)
 - When an array arrives for one column, every element is run through
-- `put(rule)` (with no column) lets you write cross-field checks that belong to no single field
+- `put(rule)` (with no column) lets you write cross-field checks that belong to no single field. Say which column is wrong with `InvalidInputException` (see "Writing your own validator"); otherwise the field name is `unknown`
+
+### Writing your own validator
+
+`custom(...)` returns **`false` when the input is wrong**. To give a reason or a column, throw `InvalidInputException` (3.6.0). Its message goes into the 422 body as it is.
+
+```java
+rules.put(new ValidationRule().custom((db, req, insert, value) -> {
+	if (req.getInt("start") >= req.getInt("end")) {
+		throw new InvalidInputException(Event.end, "The end must be after the start");
+	}
+	return true;
+}));
+```
+
+**No other exception counts as wrong input** (3.6.0).
+
+| What the validator produced | Result |
+| --- | --- |
+| `false` / `InvalidInputException` | 422 |
+| `DataConversionException` (`req.getInt(...)` and friends could not read **a value of this request**) | 422 (an error on that field) |
+| `ValidationException` (it ran another `rules.validate(...)`) | 422 (the inner errors are merged) |
+| Any other `HttpException` (403 and so on) | Passed through |
+| Anything else (a bug in the validator, a database failure, a `DataConversionException` from a database row) | **500**. `ValidatorFailedException` carries the field, the validator and the original exception, and is logged with the execution id |
+
+> [!WARN]
+> Up to 3.5, a bug in a validator or a database failure became a 422 ("検証できませんでした") and the cause was lost.
+> **If a validator relied on an exception such as `NumberFormatException` from `Integer.parseInt(...)` to produce a 422, make it return `false`.**
+> Until then, `validation.internal_error = "invalid"` brings back the 422 of 3.5 (the cause is logged at ERROR).
+> A `put(rule)` without a target column also used to pass even when it returned `false`. That is fixed too, and the setting does not bring it back.
 
 ### The raw shape of an error
 
@@ -1239,6 +1294,61 @@ assertEquals(List.of("required"),
 > `ValidationMessages` is **static and global**. If you swap it in a test,
 > call `ValidationMessages.reset()` in a `finally`.
 > Forget, and **the tests that run afterwards are the ones that fail.**
+
+## Typed input (Input)
+
+**One definition for both checking and reading** (3.6.0). Describe each field with `InputField`, and say **where it is read from**.
+
+```java
+post("/items/{id}", context -> {
+
+	InputValues in = Input.of(context.request())
+		.path(ID)       // InputField.int64("id").required().min(1L)
+		.json(QTY)      // InputField.int32("qty").required().range(1, 9)
+		.validate();    // 違反があれば、まとめて 422
+
+	context.response().json("id", in.get(ID)).json("qty", in.get(QTY));
+
+});
+```
+
+- **Sources are not mixed.** `bodyAll()` overwrites in the order path → query → form → json, so sending `{"id": 9}` to `/items/1` makes the id 9. `path(ID)` looks at the path only
+- All violations come back together in one 422. Field names carry their position (`items[2].count`), and the body has the same shape as with `ValidationRules`
+- A field is an immutable value: keep it in a `static final` and reuse it. Pass `in.get(...)` the same instance you read with
+
+| Create | Type you get |
+| --- | --- |
+| `InputField.string(name)` | `String` |
+| `InputField.int32(name)` / `int64(name)` | `Integer` / `Long` |
+| `InputField.decimal(name)` / `decimal(name, precision, scale)` | `BigDecimal` (JSON decimals keep the digits as written, without going through double) |
+| `InputField.bool(name)` | `Boolean` |
+| `InputField.object(name, fields...)` | `InputValues` (nested) |
+
+| Condition | Meaning |
+| --- | --- |
+| `required()` | Required |
+| `range(min, max)` / `min` / `max` | Range, both ends included (integers and decimals) |
+| `rule(ValidationRule)` | Apply existing rules such as length, email or enum (no `db` is passed) |
+| `multiple()` / `count(min, max)` | A list / how many. Write ranges and rules before `multiple()` |
+
+Absent values are told apart like this.
+
+| Sent | `state(field)` | `get(field)` when optional | With `required()` |
+| --- | --- | --- | --- |
+| No key | `MISSING` | `null` | 422 |
+| `null` (JSON) | `NULL` | `null` | 422 |
+| `""` | `BLANK` | `null` | 422 |
+| `0` / `false` | `VALUE` | `0` / `false` | Passes |
+| `[]` (`multiple()`) | `VALUE` | An empty list | 422 |
+| The same name twice | — | 422 (a list with `multiple()`) | 422 |
+
+Read an optional field with a default, `in.get(PAGE, 1)` (`int page = in.get(PAGE)` fails when it was not sent).
+For partial updates, `in.isSent(TITLE)` says whether it was sent.
+Line items are `InputField.object("items", NAME, COUNT).multiple().count(1, 100)`.
+
+> [!NOTE]
+> `decimal()` in `ValidationRules` uses the same conversion, but **a JSON decimal in `bodyAll()` is already a `Double`** (about 17 digits).
+> Read amounts that must not lose digits with `json(...)` of `Input`.
 
 ## Stop, or take the list
 
@@ -1300,6 +1410,7 @@ assertEquals(2, errors.getFirst().getInt("index"), "行番号が違う");
 **Only the rows with errors** come back, and each one carries an `index` (**1-based**).
 
 `validate(db, list)` throws `ValidationException` if even one row fails (the exception's `errors()` is `{"rows": [...]}`).
+The 422 body is `{"validation": {"rows": [{"index": 2, "name": ["入力してください"]}]}}` (up to 3.5 it was an empty `{"validation": {}}`).
 
 ## Applying it to a route
 
@@ -1676,7 +1787,13 @@ rules.validate(db, data);   // leaves here with a 422 if it does not pass
 ```
 
 When you want to handle the list yourself, take it with `errors(db, data)` (no exception).
-Checking a list of rows is `validate(db, List)` / `errors(db, List)`; the body is `{"rows": [...]}`.
+Checking a list of rows is `validate(db, List)` / `errors(db, List)`; the body is `{"validation": {"rows": [...]}}`.
+
+### A failing validator is not a 422
+
+When a bug or a database failure happens inside a validator, you get a `ValidatorFailedException` (**500**, 3.6.0).
+The log says which validator of which field failed and why; the response carries none of it.
+How it is told apart from wrong input, and the setting that brings back the behaviour of 3.5, are in "Writing your own validator" in [Validation](./validation).
 
 ### ValidationExecutor does not go through error
 
@@ -1718,6 +1835,7 @@ All of them are **unchecked**. Apart from the `HttpException` subclasses, each b
 | `DataConversionException` | A Data value is there but cannot be read (`"abc"` through `getInt`, say) | `IllegalArgumentException` |
 | `JsonParseException` | Broken JSON handed to `Data.fromJsonString` / `Dson.decodes` | `IllegalArgumentException` |
 | `ValidationException` | `validate(...)` did not pass (**422**) | `HttpException` |
+| `ValidatorFailedException` | A validator itself failed (a bug, the database; not wrong input. 3.6.0) | `RuntimeException` |
 | `CodeException` | A failure with a code (often found in another exception's `getCause()`) | `RuntimeException` |
 
 > [!NOTE]
@@ -3948,7 +4066,52 @@ post("/save", () -> new SaveExecutor());
 | Batches the scheduler starts | Virtual threads. `scheduler.execute_threads` of them (`0` for unlimited) |
 | Batch heartbeat | One virtual thread (`jimble-batch-heartbeat`) |
 
-Where you want to cap the number, use `VirtualThreadManager`.
+## Running work in parallel
+
+To run slow waits side by side within one piece of work — separate databases, external APIs — use
+`VirtualThreadManager` (`io.jimble.util.thread`). For CPU-bound work use `ThreadManager`
+(a pool of platform threads). The two are used the same way.
+
+```java
+try (VirtualThreadManager threads = new VirtualThreadManager(4)) {
+
+	Future<Integer> stock = threads.submit(() -> countStock());
+	Future<Integer> order = threads.submit(() -> countOrder());
+
+	// 1つでも失敗・時間切れなら、ここで例外。先へ進まない
+	threads.joinOrThrow(Duration.ofSeconds(10));
+
+	int total = stock.resultNow() + order.resultNow();
+	assertEquals(5, total);
+
+}
+```
+
+**If `joinOrThrow` returns normally, everything you submitted succeeded** (since 3.6.0).
+Otherwise it throws, and the type tells you what happened.
+
+| What happened | Exception | The remaining tasks |
+| --- | --- | --- |
+| A task threw | `TaskFailedException` | Run to the end first, then it throws |
+| They did not finish in time | `TaskTimeoutException` (`unfinishedCount()`) | Cancelled |
+| The waiting side was interrupted | `TaskInterruptedException` (the interrupt flag is restored) | Cancelled |
+
+- **Several failures are listed in submission order.** The first is `getCause()`, the rest are `getSuppressed()`. `failures()` gives them all (up to 100; `failureCount()` is the full count)
+- **Cancelling means interrupting.** A task that ignores interrupts may keep running for a while after the exception
+- A task you cancelled yourself with `Future.cancel` does not count as a failure. To give up on everything, call `cancelAll()`
+- Submitting after you started waiting, or after closing, throws `RejectedExecutionException`
+- **Forget `joinOrThrow` and `close()` throws** (unfinished tasks are cancelled and you get an `IllegalStateException`; a failure nobody received gives a `TaskFailedException`)
+
+> [!TRAP]
+> **`waitThread()` and `awaitTermination(...)` only look at whether the work ended.** They return normally even when a task threw.
+> If what follows assumes success, wait with `joinOrThrow`.
+> It also collects failures from work submitted with `execute(...)`.
+
+> [!TRAP]
+> **Neither `Context.current()` nor any `ScopedValue` is carried over to submitted work.**
+> A request's `Context` belongs to its own thread and is not built to be touched in parallel.
+> **Take the values you need out before submitting** (the logged-in user's ID, say) and pass them in.
+> Transactions are not carried over either: a `DB` you obtain inside uses a separate connection (one per task running in parallel).
 
 > [!NOTE]
 > The `n` in `VirtualThreadManager(n)` is how many **run at once**.
@@ -3978,6 +4141,36 @@ Send a finite amount, close, and let the client reconnect ([SSE](./sse)).
 | **Do not use `synchronized`** | It pins the virtual thread to its carrier. Use `ReentrantLock` (jimble itself does) |
 | **Guard shared mutable state** | A `static` `HashMap` breaks under concurrent access. Virtual threads leave far less room for it to happen to work, so it **actually breaks** |
 | **Do not lean on `ThreadLocal`** | jimble passes the request around with `ScopedValue` (`Context.current()`) |
+
+## Starting up
+
+Write what startup needs in a `Startup`, **in the order it should run**, and call the same one from every
+entry point: web, batch, scheduler and tests.
+
+```java
+public static final Startup STARTUP = Startup.named("app")
+	.step("migration", Migration::install)
+	.step("DB", () -> DBUtil.load(Conf.conf().config(), App.class), DBUtil::stop).after("migration")
+	.step("queue table", () -> new MqQueue("notice").install()).after("DB")
+	.build();
+
+public static void main (String[] args) {
+	STARTUP.run();
+	JimbleServer.start(new App());
+}
+```
+
+| | |
+| --- | --- |
+| Order | **Steps run in the order you wrote them.** `after` does not reorder; it states what must come earlier |
+| Checking first | `preflight()` returns every wrong order, missing step and duplicate name, and runs nothing. `run()` checks too, and throws before starting |
+| Checking it is done | `require("DB")` throws unless that step is done. `states()` gives the state of each step |
+| Running twice | Throws. Where it was first run is in the cause (Caused by) |
+| Failing halfway | The cleanups (third argument of `step`) of finished steps run in reverse, then the original exception is thrown. Cleanup failures are attached as suppressed |
+
+Closing what `run()` returns runs the cleanups in reverse. Leave it open if the app keeps running.
+**The cleanups do not run by themselves when the process ends** (the DB pool and the server register
+themselves with `Shutdown`, below).
 
 ## Shutting down
 
@@ -4164,7 +4357,8 @@ db {
 }
 
 codegen {
-	package = "db"
+	package     = "db"
+	exact_types = true   # BigDecimal for decimals, Long and so on for nullable numbers (since 3.6.0; default false)
 }
 ```
 
@@ -4255,6 +4449,20 @@ db {
 Leave it out and nothing happens, so **you do not need it if you created the database by
 hand.** In production you normally connect as a user without that privilege, so this is
 for development and CI.
+
+### Connecting to read only
+
+Just by connecting, `DBUtil.load` creates the database (with the SQL above) and the framework
+tables (`db_lock` and so on), and runs the migrations you registered. A tool that only looks at
+the schema should use `DBUtil.loadReadOnly(...)` (since 3.6.0).
+
+```java
+DBUtil.loadReadOnly(Conf.conf().config(), Tool.class);   // creates nothing; the DB refuses SQL that writes
+```
+
+If the database does not exist it throws (`DB_007`) instead of creating it. The framework tables are
+not prepared either, so **do not start an application with it.** `migrateCheck` and
+`codegenCheckReadOnly` connect this way.
 
 | Value you can write | Product |
 |---|---|
@@ -4625,6 +4833,7 @@ MySQL `JSON` and PostgreSQL `json` / `jsonb` columns **come back already decoded
 ```java
 row.getStringList("tags");      // ["a", "b"]  an array column
 row.getData("options");         // an object column
+row.findData("options");        // the same as an Optional (empty for NULL; the row is not changed. Since 3.6.0)
 row.getString("tags");          // "a"  <- only the first element, not JSON text
 ```
 
@@ -5838,6 +6047,9 @@ list.loadedSize()     // only the count already held
 `toString()` does not trigger a load either. **One log line must not fire SQL down
 every branch of the tree**, and it does not.
 
+Taking an `AsyncData` out of its parent with `findData(key)` or `getData(key)` does not load it either; touching its contents does.
+Taking an `AsyncList` out with `findDataList` / `getDataList` does load it, because the elements are checked.
+
 `hashCode()` / `equals()` look at nothing but `hashKey()`. **Comparing two of them
 fires no SQL.**
 
@@ -6411,7 +6623,8 @@ table definition classes are built from that.
 > [!NOTE]
 > **Commit the generated code to the repository.** Otherwise you cannot build in
 > an environment with no DB.
-> `codegenCheck` in CI watches for drift.
+> `migrateAndCodegenCheck` in CI watches for drift
+> ([Checking that the generated code is current](#checking-that-the-generated-code-is-current)).
 
 ## Migrations
 
@@ -6810,7 +7023,59 @@ Width and decorations such as `unsigned` are ignored (`bigint(20) unsigned` is t
 > [!TRAP]
 > **`tinyint` is `boolean` no matter what width you gave it.** If you are storing
 > something other than 0/1 in a `tinyint(4)`, make it a `smallint`.
-> **`decimal` becomes `double`**, so it is a poor fit for money.
+> **`decimal` / `numeric` become `double` by default**, which is a poor fit for money.
+> Use `codegen.exact_types = true`, below.
+
+### Exact decimals and NULL (exact_types)
+
+With `codegen.exact_types = true`, the generated types do not lose values (since 3.6.0; the default is `false`).
+**Applications made with `jimble new` start with `true`.**
+
+```conf
+codegen {
+	package     = "db"
+	exact_types = true
+}
+```
+
+| Column | `false` (default) | `true` |
+| --- | --- | --- |
+| `decimal` / `numeric` (NOT NULL) | `double` | `java.math.BigDecimal` (digits and scale as in the DB) |
+| `decimal` / `numeric` (nullable) | `double`; NULL reads as `0.0` | `BigDecimal`; NULL reads as `null` |
+| Integers, `double`, booleans (nullable) | `int` / `long` / `double` / `boolean`; NULL reads as `0` / `false` | `Integer` / `Long` / `Double` / `Boolean`; NULL reads as `null` |
+| Integers, `double`, booleans (NOT NULL) | primitive | the same |
+| `float` / `real` / `double` | `double` | the same (they are binary fractions to begin with) |
+
+A `double` cannot hold `9007199254740993.00` (it becomes `9007199254740992`). A `BigDecimal` can.
+
+**A `null` from an accessor means one of two things**: the SQL value is NULL, or the column was not selected. `contains…()` tells them apart.
+
+```java
+Long decidedBy = request.decidedBy();       // null for NULL, and null when not selected
+request.containsDecidedBy();                // true when selected (even if NULL)
+request.containsKey(Request.decided_by);    // the same
+```
+
+A NOT NULL column that was not selected still reads as `0` / `false` (`0` for `BigDecimal`), as before.
+
+- The setter of a `BigDecimal` column takes only `BigDecimal`. Nullable numbers and booleans get two setters, one that takes `null` and one that takes the primitive, so `qty(5)` still compiles
+- Of the `Column` types, only decimals change, to `BigDecimal.class`. `clazz()` of a nullable number stays `int.class` and so on (`isNullable()` says whether it can be NULL), so `sql.value_check` behaves the same
+- Column defaults keep their scale, as `new BigDecimal("0.00")`. When the default of a decimal or a nullable number is an expression such as a function call, `null` (the DB decides) is written instead of `0`
+- **JSON output keeps the digits** (`"price":9007199254740993.00`). **A decimal read from JSON into `Data` is a `Double`**, so take long values as a string (`"9007199254740993.00"`), or read them into a record with a `BigDecimal` component through `Dson.decodes(json, type)`
+- `NaN` in a PostgreSQL `numeric` cannot become a `BigDecimal`, so reading it throws `DataConversionException`. `bigint unsigned` is still a `long` (reading a value beyond `long` throws)
+
+#### Moving an existing application
+
+Leave the key out and the generated code does not change by a single byte. To move:
+
+1. Add `codegen { exact_types = true }` and run `./gradlew codegen`. The schema class comment now says `codegen.exact_types = true`, so you can tell which mode produced it
+2. Fix the compile errors: `double price = row.price()` → `BigDecimal`, `.price(10.5)` → `.price(new BigDecimal("10.50"))`
+3. **Look for code that still compiles, too.** `int qty = row.qty()` on a nullable column throws `NullPointerException` when it is NULL.
+   Compare `BigDecimal` with `compareTo`, not `equals` (`1.0` and `1.00` are not `equals`). Check places that use `var` as well
+4. Commit the generated code and check it with `codegenCheckReadOnly`
+
+Your own classes that extend an accessor (`class RateData extends AbstractRateData<RateData>`) are left alone by `codegen` as long as they live outside `db/`.
+`examples/approval-data` uses this mode.
 
 ### On PostgreSQL
 
@@ -6847,6 +7112,44 @@ codegen {
 > [!NOTE]
 > Wildcards do not work (you cannot write `mq_*`). List them one by one.
 
+## Checking that the generated code is current
+
+This compares the committed code with the schema of a database. **There are two routes, depending on whether the DB is written to** (since 3.6.0).
+
+| Task | What it does | DB |
+| --- | --- | --- |
+| `codegenCheckReadOnly` | Compare with **the DB as it is now** | read only |
+| `migrateAndCodegenCheck` | Apply the pending migrations, then compare | **writes** |
+| `codegenCheck` | Same as `migrateAndCodegenCheck`. The name used up to 3.5; its behavior has not changed | **writes** |
+
+- **A throwaway DB in CI**: `migrateAndCodegenCheck`. It compares with the result of applying all the committed SQL
+- **A DB you share, or one close to production**: `codegenCheckReadOnly`
+
+`codegenCheckReadOnly` does more than skip `migrate`: it also avoids the writes that used to happen behind connecting.
+
+- It does not create a missing database (`create_database_sql` is not run; it says the database is missing and fails)
+- It does not create the framework tables (`db_lock`, `db_value` and so on)
+- It makes the connection (session) read only, so the DB refuses anything that tries to write
+- It writes files only under `build/codegen-check-readonly/`. Neither the committed code nor your own sources change
+
+Pending migrations do not stop it. It warns with their count and names, and reports the comparison with the DB as it is now.
+**To fail when migrations are pending, run `migrateCheck`** next to it (also read only).
+
+```
+blog_example: マイグレーションがそろっていません（未適用 1 件・余分 0 件・ハッシュ違い 0 件）。いまの DB のまま生成します。未適用: 003_add_tag.sql
+```
+
+> In English: "blog_example: the migrations are not in step (1 pending, 0 extra, 0 with a different hash). Generating from the DB as it is. Pending: 003_add_tag.sql"
+
+> [!TRAP]
+> **In a multi-module application, the local default lets `compileJava` of a module you depend on bring in `migrate`.**
+> `codegenCheckReadOnly` fails before anything starts if a task that writes to the DB would run with it.
+> Add `-Pjimble.autoGenerate=false`.
+
+> [!NOTE]
+> Read only is a mark on the connection. Connect to the DB directly, not through something that hands the same connection to other clients, such as PgBouncer in transaction mode.
+> The surest protection is to connect as a user that only has read privileges.
+
 ## Configuration
 
 ```conf
@@ -6860,6 +7163,7 @@ migration {
 codegen {
 	package        = "db"
 	exclude_tables = []
+	exact_types    = false   # BigDecimal for decimals, boxed types for nullable numbers and booleans (since 3.6.0)
 }
 ```
 
@@ -6871,7 +7175,18 @@ Where Gradle is not available (CI, production), the CLI does the same things.
 java -cp app.jar io.jimble.db.cli.JimbleDbCli migrate
 java -cp app.jar io.jimble.db.cli.JimbleDbCli migrateCheck
 java -cp app.jar io.jimble.db.cli.JimbleDbCli codegen src/main/java
+java -cp app.jar io.jimble.db.cli.JimbleDbCli codegenReadOnly build/generated-check
 ```
+
+| Command | DB |
+| --- | --- |
+| `migrate` | writes |
+| `migrateCheck` | read only |
+| `codegen` | **writes** (it applies no migrations, but connecting creates the database and the framework tables if they are missing) |
+| `codegenReadOnly` | read only; warns about pending migrations (since 3.6.0) |
+
+Up to 3.5, `migrateCheck` did not create the migration tables, but connecting still created the database and the framework tables (`db_lock` and so on).
+Since 3.6.0 it creates nothing. **If the database does not exist, it fails instead of creating it.**
 
 The options for `migrate` and `migrateCheck` are in
 [Applying to databases lined up side by side](#applying-to-databases-lined-up-side-by-side).
@@ -7374,7 +7689,7 @@ public class BlogBatch {
 		BatchResult result = BatchExecutor.start(args);       // 4. run
 
 		DBUtil.stop();
-		System.exit(result == BatchResult.completed ? 0 : 1);
+		System.exit(result.exitCode(ExitCodePolicy.completed_only));
 
 	}
 
@@ -7387,7 +7702,30 @@ java -Djimble.env=prod -cp app.jar blog.BlogBatch class=blog.batch.PostCleanupBa
 
 Anything you pass as `key=value` lands in `args.cliArgs`.
 The environment comes from `-Djimble.env` (passing `env=` does not change it, and a value that differs from the running environment stops the batch).
-Exit with 0 only on `completed`. `isExecuted()` means "it ran", and is `true` for `error` and `canceled` too.
+
+### Exit codes
+
+**Pass a policy** to `result.exitCode(...)` to get the exit code (since 3.6.0). It is 0 or 1.
+
+| Result | `isExecuted()` | `isSuccess()` | `completed_only` | `allow_skipped` |
+| --- | --- | --- | --- | --- |
+| `completed` | true | **true** | 0 | 0 |
+| `error` | true | false | 1 | 1 |
+| `canceled` | true | false | 1 | 1 |
+| `skipped_disabled` (disabled in the master) | false | false | 1 | **0** |
+| `skipped_concurrent` (concurrency limit) | false | false | 1 | **0** |
+| `skipped_all_stopped` (all batches stopped) | false | false | 1 | **0** |
+| `skipped_not_registered` | false | false | 1 | 1 |
+| `skipped_no_master` (no row in the master) | false | false | 1 | 1 |
+| `invalid_args` (missing arguments) | false | false | 1 | 1 |
+
+- When in doubt, use `ExitCodePolicy.completed_only`: cron and monitoring also notice a batch that did not run
+- Use `allow_skipped` if a skip you caused on purpose should not raise an alert.
+  A missing registration, a typo in `class=` and bad arguments never fix themselves, so they are not 0
+- **Do not decide with `isExecuted()`.** It means "it ran", and is `true` for `error` and `canceled` too (J305 in `jimbleCheck`)
+- For a different code per result, decide it yourself with `switch (result)`
+
+`result == BatchResult.completed ? 0 : 1` from 3.5 and earlier keeps working; it equals `completed_only`.
 
 To run on cron, stand up a separate resident process with `DbScheduler` as its entry point.
 
@@ -7458,7 +7796,7 @@ public class NoticeExecutor extends MqExecutor {
 	@Override
 	public MqStatus execute (DB db, Data row) {
 
-		Data data = row.getDataOptional("data");
+		Data data = row.findData("data").orElseGet(Data::new);
 
 		// ... do the work
 
@@ -7740,7 +8078,7 @@ Passing user input straight through cannot add a Bcc.
 ```java
 public MqStatus execute (DB db, Data row) {
 
-	Data data = row.getDataOptional("data");
+	Data data = row.findData("data").orElseGet(Data::new);
 
 	try {
 		Mailer.send(new MailMessage()
@@ -8219,10 +8557,90 @@ public JsonSchema inputSchema () {
 	return JsonSchema.object()
 		.string("title", "タイトル（%d 文字まで）".formatted(MAX_TITLE)).required()
 		.string("body", "本文")
-		.bool("published", "すぐ公開するか（既定は非公開）");
+		.bool("published", "すぐ公開するか（既定は非公開）")
+		.additionalProperties(false);
 
 }
 ```
+
+## Arguments are checked before the tool runs
+
+**A tool does not run when its arguments do not match the declaration** (since 3.6.0; up to 3.5 only the presence of `required` was checked).
+Violations come back together (up to 20) as `isError`, each with its position and how to fix it. **The argument values are never included** (only the type name and length). The messages are in Japanese.
+
+```text
+引数が正しくないので、ツールは実行していません。次を直して呼び直してください:
+- page: integer が要りますが string（1 文字） です。引用符を付けずに数で渡してください
+- items[2].count: 1 以上にしてください
+- kind: 決まった値のどれかにしてください: new, used
+```
+
+| Declaration | What is checked |
+| --- | --- |
+| `string` / `integer` / `number` / `bool` / `array` / `object` | The type, **without coercion** (`"1"` is not an integer). `1.0` is an integer |
+| `required()` | The key is present |
+| `nullable()` | Only these accept `null`. Otherwise `null` is a violation (leaving the key out is fine) |
+| `min` / `max` | A numeric range, inclusive. **Has no effect on string length** |
+| `options(...)` | The string equals one of the values |
+| `additionalProperties(false)` | Rejects undeclared keys. Without it they pass (`JsonSchema.empty()` rejects them). Does not reach into nested objects |
+
+When an array holds strings or numbers, pass `JsonSchema.ofString()` / `ofInteger()` / `ofNumber()` / `ofBool()`.
+
+```java
+JsonSchema.object()
+	.array("tags", "Tags", JsonSchema.ofString().options("java", "db")).required()
+	.string("note", "Note").nullable()
+	.additionalProperties(false);
+```
+
+`pattern`, `format`, `maxLength`, `oneOf` and `$ref` cannot be written (so nothing is declared that is not checked).
+If you need them, check inside the tool and return `ToolResult.error`.
+
+**A condition that is declared but has no effect is reported as a WARN when the first list or call arrives** (for a `RouteTool`, on registration) (`max` on a string, `options` on an integer, a path `{name}` missing from `input`, and so on).
+Assert in a test that there are none, or set `mcp.strict_schema = true` to make registration fail.
+
+```java
+assertEquals(Map.of(), new BlogMcp().registry().schemaProblems());
+```
+
+If `arguments` is not an object, that is a protocol error (`-32602`), not a tool error.
+
+### Receiving decimals without rounding
+
+By default a JSON decimal is read as a `Double`: `12345678901234.5678` becomes `12345678901234.568`, and a value exactly equal to `max` can be rejected as too large.
+For money, set `mcp.exact_decimals = true` (from 3.6.0; default `false`).
+
+- The tool receives a `BigDecimal` with the digits and scale as written. Read it with `arguments.getBigDecimal("amount")`. `min` / `max` are compared without rounding too
+- A `RouteTool` rounds neither the value it passes to the API nor the one it returns in `structuredContent`. **If the API itself reads the body with `bodyJson()`, it becomes a `Double` there**, so read it with `InputField.decimal(...)` of `Input`
+- Integers keep their types (only `1.0` and `1e1` become `BigDecimal`; `getInt` still reads them)
+- A tool that does `(Double) arguments.get("amount")` fails with a `ClassCastException`. Change it to `getDouble` or `getBigDecimal` first
+
+### Upgrading from 3.5
+
+These calls used to pass and are now rejected.
+
+| What was sent | Fix |
+| --- | --- |
+| Numbers or booleans as strings (`"page":"2"`) | Fix the caller, or declare it as `string` if a string is what you want |
+| `null` meaning "not given" | Leave the key out, or add `nullable()` |
+| An array of strings whose items were declared as `JsonSchema.object()` | Use `JsonSchema.ofString()` |
+| Arguments to a `RouteTool` without `input(...)` | Declare them in `input(...)` |
+
+A tool you cannot fix right away can go back to the old behavior on its own: `.validatesInput(false)` on a `RouteTool`,
+or return `false` from `validatesInput()` in a tool you wrote. `mcp.validate_input = false` turns it off for all tools.
+
+### Checking results against the declaration
+
+For a tool with an `outputSchema()`, the `structuredContent` of a successful result can be checked too.
+
+| `mcp.validate_output` | On a mismatch |
+| --- | --- |
+| `off` | Not checked |
+| `warn` | Logs a WARN. The result is returned as is |
+| `error` | Logs an ERROR. Returns `isError` instead of the result (for tests) |
+
+When not set, it is **`warn` in the local environment and `off` elsewhere**. The check happens after the tool has run,
+so rejecting in production would not undo any side effect; it would only cost one more JSON conversion.
 
 ## Returning a failure
 
@@ -8481,6 +8899,10 @@ mcp {
 	allowed_origins = ["https://example.com"]
 	page_size       = 100
 	instructions    = "Search and post articles"
+	validate_input  = true      # check arguments before the tool runs (default true)
+	validate_output = warn      # check results against outputSchema (off / warn / error; by default warn only locally)
+	strict_schema   = false     # fail registration on conditions that have no effect (default false: WARN only)
+	exact_decimals  = false     # keep decimals as written instead of Double (default false)
 }
 ```
 
@@ -8521,7 +8943,7 @@ public class BlogMcp extends McpController {
 Cancelling a subscription (`subscriptions/listen`) is accepted **only from the same source address, `Authorization` and cookies that opened it** (2.2.3+).
 An unauthenticated `/mcp` called from the same source address cannot tell callers apart.
 
-**A tool's `inputSchema` only enforces `required`.** Check types, ranges, `enum` and extra arguments inside the tool (`Validation` helps).
+**Checking arguments does not replace authorization.** `inputSchema` only checks the shape. Whether this caller may touch that post is for the tool to decide.
 
 ## Connecting to it
 
@@ -8586,9 +9008,11 @@ long subscription = client.subscribeToResources(List.of("blog://latest"));
 使い方: jimble <コマンド>
 
   new <name>              プロジェクトの雛形を作る
-  migrate                 未適用のマイグレーションを適用する
-  migrateCheck            当たっているかを確かめる（DB には書かない）
-  codegen <source root>   テーブル定義のコードを生成する（例: src/main/java）
+  migrate                 未適用のマイグレーションを適用する（DB: 書込みあり）
+  migrateCheck            当たっているかを確かめる（DB: 読取りのみ）
+  codegen <source root>   テーブル定義のコードを生成する（例: src/main/java。DB: 書込みあり）
+  codegenReadOnly <source root>
+                          いまの DB から生成する（DB: 読取りのみ。未適用があれば警告）
   version                 版を表示する
 ```
 
@@ -8598,8 +9022,9 @@ The help text prints in Japanese. What each command does:
 |---|---|
 | `new <name>` | Write a project skeleton |
 | `migrate` | Apply the migrations that have not been applied yet |
-| `migrateCheck` | Check that the migrations have been applied (writes nothing) |
-| `codegen <source root>` | Generate the table definition code (`src/main/java`, say) |
+| `migrateCheck` | Check that the migrations have been applied (reads the DB only) |
+| `codegen <source root>` | Generate the table definition code (`src/main/java`, say). Writes to the DB: connecting creates the database and the framework tables if they are missing |
+| `codegenReadOnly <source root>` | Generate from the DB as it is now, reading only. Warns about pending migrations (since 3.6.0; see [From the CLI](./codegen#from-the-cli)) |
 | `version` | Print the version |
 
 ## Installing it
@@ -8624,7 +9049,7 @@ export PATH="$PWD/jimble-cli/build/install/jimble/bin:$PATH"
 
 ```bash
 $ jimble version
-jimble 3.5.1-SNAPSHOT
+jimble 3.6.1-SNAPSHOT
 ```
 
 If you would rather not type that every time, add the `export` above to your
@@ -8648,7 +9073,7 @@ ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
 ### Using a jimble you built yourself
 
 The `build.gradle.kts` that `jimble new` writes points at **the version the CLI
-was built from**. If that version is not published (`3.5.1-SNAPSHOT`, say),
+was built from**. If that version is not published (`3.6.1-SNAPSHOT`, say),
 **publish it locally first**.
 
 ```bash
@@ -8779,16 +9204,16 @@ There are three. **Add only the ones you need.**
 
 | ID | What it does | Main tasks |
 | --- | --- | --- |
-| `io.jimble.db` | Runs migrations and code generation in front of `compileJava` | `migrate` / `codegen` / `codegenCheck` / `migrateCheck` |
+| `io.jimble.db` | Runs migrations and code generation in front of `compileJava` | `migrate` / `codegen` / `codegenCheckReadOnly` / `migrateAndCodegenCheck` / `codegenCheck` / `migrateCheck` |
 | `io.jimble.jte` | Turns `src/main/jte` into Java in front of `compileJava` | `generateJte` |
 | `io.jimble.run` | Hot reload for development | `jimbleRun` |
 
 ```kotlin
 plugins {
 	application
-	id("io.jimble.jte") version "3.5.0"
-	id("io.jimble.run") version "3.5.0"
-	id("io.jimble.db")  version "3.5.0"
+	id("io.jimble.jte") version "3.6.0"
+	id("io.jimble.run") version "3.6.0"
+	id("io.jimble.db")  version "3.6.0"
 }
 ```
 
@@ -8835,9 +9260,9 @@ rootProject.name = "memo"
 // build.gradle.kts
 plugins {
 	application
-	id("io.jimble.jte") version "3.5.0"   // if you use src/main/jte
-	id("io.jimble.run") version "3.5.0"   // if you want hot reload
-	id("io.jimble.db")  version "3.5.0"   // if you use a database
+	id("io.jimble.jte") version "3.6.0"   // if you use src/main/jte
+	id("io.jimble.run") version "3.6.0"   // if you want hot reload
+	id("io.jimble.db")  version "3.6.0"   // if you use a database
 }
 
 repositories {
@@ -8853,7 +9278,7 @@ java {
 }
 
 dependencies {
-	implementation("io.jimble:jimble-web:3.5.0")
+	implementation("io.jimble:jimble-web:3.6.0")
 
 	testImplementation(platform("org.junit:junit-bom:5.11.4"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -8887,7 +9312,7 @@ jimbleRun {
 >
 > ```
 > Dependency resolution is looking for a library compatible with JVM runtime version 21,
-> but 'io.jimble:jimble-web:3.5.0' is only compatible with JVM runtime version 25 or newer
+> but 'io.jimble:jimble-web:3.6.0' is only compatible with JVM runtime version 25 or newer
 > ```
 
 ## Which artifact to depend on
@@ -8913,11 +9338,23 @@ jimbleRun {
 ## io.jimble.db
 
 ```bash
-./gradlew migrate       # apply the SQL that has not been applied
-./gradlew codegen       # build the table definition classes (after migrate)
-./gradlew codegenCheck  # check the committed generated code against the schema
-./gradlew migrateCheck  # check that the migrations have been applied (writes nothing; since 2.7.8)
+./gradlew migrate                 # apply the SQL that has not been applied
+./gradlew migrateCheck            # check that the migrations have been applied (since 2.7.8)
+./gradlew codegen                 # build the table definition classes (after migrate)
+./gradlew codegenCheckReadOnly    # check the committed generated code against the DB as it is now (since 3.6.0)
+./gradlew migrateAndCodegenCheck  # migrate, then check the generated code (since 3.6.0)
+./gradlew codegenCheck            # same as migrateAndCodegenCheck (the name used up to 3.5)
 ```
+
+**Whether the DB is written to is fixed per task.** The descriptions in `./gradlew tasks` and the log at run time say so too, in Japanese (since 3.6.0).
+
+| Task | DB |
+| --- | --- |
+| `migrate`, `codegen`, `migrateAndCodegenCheck`, `codegenCheck` | **writes** (they run `migrate`; shown as `DB: 書込みあり`) |
+| `migrateCheck`, `codegenCheckReadOnly` | read only (neither the database nor the framework tables are created; shown as `DB: 読取りのみ`) |
+
+Use `codegenCheckReadOnly` on a DB you share, and `migrateAndCodegenCheck` on a throwaway DB in CI
+([Checking that the generated code is current](./codegen#checking-that-the-generated-code-is-current)).
 
 Pass options to `migrate` and `migrateCheck` through `jimble.migrateArgs`
 (since 2.7.8).
@@ -8967,7 +9404,7 @@ It is not wired in CI, which compiles straight from the committed generated code
 > `compileJava → codegen → compileJava` cycle.
 > The SQL and the configuration are both resources, so this is enough.
 
-When `codegenCheck` finds drift, it fails and says this.
+When `codegenCheckReadOnly`, `migrateAndCodegenCheck` or `codegenCheck` finds drift, it fails and says this.
 
 ```
 コミットされている生成物がスキーマと一致しません（2 件）。codegen を実行してコミットしてください。
@@ -9082,6 +9519,7 @@ Fix it, save, reload, and you carry on.
 | --- | --- |
 | `./gradlew jimbleSkills` | Brings `.claude/skills/` in line with **the skills of the jimble version you use**. Places `AGENTS.md` / `CLAUDE.md` if they are missing |
 | `./gradlew jimbleCheck` | Finds jimble's **known pitfalls** in your source and configuration, each with a fix and a link to read |
+| `./gradlew jimbleInfo` | Writes versions, configuration, generated code, how to verify, and the run state **as JSON**, without running the app or touching a database |
 
 ### jimbleSkills
 
@@ -9128,7 +9566,7 @@ how to fix it is left out). Any `ERROR` fails the task; `WARN` alone does not.
 | J302 | ERROR | `BatchRegistry.sync` is used but `BatchTables.install` is called nowhere |
 | J303 | ERROR | `BatchRegistry.sync` before `BatchRegistry.add` (every batch becomes `nothing`). Judged by call order, like J301 |
 | J304 | WARN | codegen is in use but MQ tables (`mq_scheduler` …) are missing from `codegen.exclude_tables` |
-| J305 | ERROR | `System.exit(result.isExecuted() ? 0 : 1)` (`isExecuted()` means "it ran", so a failed batch exits with 0). Also found through a variable, and as `if (result.isExecuted()) { System.exit(0); }`. Not reported when the same method looks at `completed` / `error` / `canceled` |
+| J305 | ERROR | `System.exit(result.isExecuted() ? 0 : 1)` (`isExecuted()` means "it ran", so a failed batch exits with 0). Also found through a variable, and as `if (result.isExecuted()) { System.exit(0); }`. Not reported when the same method looks at `completed` / `error` / `canceled`, or decides with `exitCode(...)` / `isSuccess()`. The fix is `System.exit(result.exitCode(ExitCodePolicy.completed_only))` |
 | J401 | ERROR | An outer `before(Auth::guard)` with `Remember.restore` inside an `Auth.REALM` block (401 every time despite remember-me) |
 | J402 | WARN | `Remember.forgetAll(...)` with no `Auth.revoke` / `revokeOthers` in the same flow of calls (sessions on other devices stay logged in) |
 | J403 | WARN | `Lockout.waitSeconds` read first and `Lockout.fail` counted after, without `Lockout.attempt` in the same flow of calls (concurrent requests slip through) |
@@ -9299,7 +9737,9 @@ The same content is written to `build/reports/jimble/jimbleCheck.json` on every 
 {
   "format": 1,
   "project": ":app",
-  "jimble": "3.4.0",
+  "jimble": "3.6.0",
+  "result": "failed",
+  "notChecked": ["compile", "test", "database"],
   "summary": { "error": 1, "warn": 0, "files": 42, "calls": 310, "unresolvedCalls": 2 },
   "findings": [
     { "rule": "J301", "level": "ERROR", "file": "src/main/java/demo/Boot.java", "line": 12, "message": "…", "fix": "…", "url": "https://jimble.io/ja/codegen.md" }
@@ -9311,10 +9751,83 @@ The same content is written to `build/reports/jimble/jimbleCheck.json` on every 
 }
 ```
 
+`result` is `passed`, `failed` or `incomplete` (from 3.6.0). **It is `incomplete` while anything is left in `unverified`, even when the task succeeds.**
 `file` is relative to the project. Entries not tied to a file or a line have `""` and `0`.
 `rule` in `unverified` is set (such as `app:tenant`) only for your app's own rules. `declarationErrors` lists mistakes in the declarations.
 Entries that fail the task through `undecidedLevel = "ERROR"` also have `"level": "ERROR"` and `"fix"`. They are not violations, so they are in neither `findings` nor `summary.error`.
 `format` goes up when a field is removed or changes meaning (not when one is added).
+
+#### Running it with check / build
+
+From 3.6.0 it can be part of `./gradlew check` (and `build`).
+
+```kotlin
+jimbleCheck {
+	runOnCheck = true
+}
+```
+
+- **The default is `false`**: upgrading alone never breaks a `build` that used to pass. The `jimble new` template sets `true`
+- In an existing app, run `./gradlew jimbleCheck` and fix the `ERROR`s first. Once set, an `ERROR` fails `check` and `build` (a `WARN` does not)
+- `jimbleCheck` on its own still waits for neither compilation nor a database
+
+#### Seeing what was verified
+
+Whenever compilation, tests, static analysis or a database check runs, projects with a jimble plugin write
+**what that run verified** to `build/reports/jimble/verification.json` (from 3.6.0).
+
+```json
+{
+  "format": 1,
+  "project": ":app",
+  "result": "incomplete",
+  "steps": {
+    "compile": { "result": "passed", "tasks": { ":app:compileJava": "executed", ":app:compileTestJava": "up_to_date" } },
+    "test": { "result": "incomplete", "tasks": { ":app:dbTest": "not_run", ":app:test": "executed" } },
+    "staticAnalysis": { "result": "passed", "tasks": { ":app:jimbleCheck": "executed" } },
+    "database": { "result": "not_configured", "tasks": {  } }
+  },
+  "databaseWrites": []
+}
+```
+
+| `result` | Meaning |
+|---|---|
+| `passed` | Verified, nothing to fix |
+| `failed` | Something to fix, or a task failed |
+| `incomplete` | Partly unverified (`unverified` of `jimbleCheck`, tasks that did not run, tests narrowed with `--tests` or `filter`, `ignoreFailures`) |
+| `not_run` | Not verified in this run (also when there are no tests at all) |
+| `not_configured` | There is nothing to verify (`io.jimble.db` is not applied, for example) |
+
+**The overall `result` is never `passed` while a step has not run.**
+Only the latest run is kept. `databaseWrites` lists the tasks that changed the database in that run (`migrate`).
+
+### jimbleInfo
+
+Writes the state of the app you are developing as JSON that AI assistants and tools can read, to `build/reports/jimble/jimbleInfo.json` (from 3.6.0).
+
+```bash
+./gradlew jimbleInfo
+```
+
+**It does not run your app.** Neither `main` nor the constructor of `App` is called, no database is contacted, and it does not wait for compilation.
+
+| Field | Content |
+|---|---|
+| `build` / `dependencies` | Versions of jimble, Gradle, Java and external dependencies |
+| `conf` | Files read, the environment, the keys you set and where, and [mistakes](config.md). **String values are not included** |
+| `generated` | Whether templates and table classes exist. It cannot tell whether they match the database |
+| `verification` | The previous `verification.json` and `jimbleCheck.json`; `stale` if sources or build settings of this module, or of a module it depends on, changed since |
+| `commands` | Commands to verify with, and whether they touch the database (`none` / `reads` / `writes`; `writes` too when a neighbouring module's `migrate` runs) |
+| `unresolvedDependencies` | Dependencies that could not be resolved |
+| `app` | Run state (`not_started` / `building` / `build_failed` / `start_failed` / `running` / `stopped`). Routes, attributes and filters appear only while `running` |
+
+- What cannot be known is written as a `status` (`not_available`, `not_run`, `not_started`, ...). When jimble is included as neighbouring modules, `conf` is `not_available`
+- **Routes are written to `build/` by the app itself while it runs under `jimbleRun`.** No HTTP endpoint is added
+- Attribute values are shown only for booleans, enums and jimble's own permission names (such as `Auth.ROLE`); for others only the type name
+- Do not infer authentication or accepted input from a path or a filter name (`notDescribed`)
+
+Where you build the app yourself, such as in a test, `io.jimble.web.server.AppInfo.of(new App())` returns the same route information.
 
 
 
@@ -9499,7 +10012,7 @@ There are no annotations, and it does not depend on JUnit.
 
 ```kotlin
 dependencies {
-	testImplementation("io.jimble:jimble-test:3.5.0")   // same version as jimble-web
+	testImplementation("io.jimble:jimble-test:3.6.0")   // same version as jimble-web
 
 	testImplementation(platform("org.junit:junit-bom:6.1.3"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -9525,6 +10038,7 @@ tasks.withType<Test>().configureEach {
 | Check the number of SQL statements | `SqlCount.atMost(3, () -> ...)` |
 | Empty tables | `TestDb.named("app_test", db).truncate("post")` |
 | Swap in configuration | `TestConf.with("...")` |
+| Clean up everything you set up | `TestFixture.open(it -> { ... })` |
 
 `io.jimble.test` is a **preview**. We are still settling its shape, so it is outside the
 [compatibility promise](./versioning).
@@ -9705,26 +10219,22 @@ db {
 ### Bringing it up
 
 ```java
+/* 用意したものを、逆の順にまとめて片付ける */
+@AutoClose
+private static TestFixture fixture;
+
+private static TestServer server;
+
 @BeforeAll
 static void startServer () {
 
 	Conf.reload();
 
-	// 本番の入口と同じものを呼ぶ（Migration.install と DBUtil.load が入っている）
-	Bootstrap.load();
-
-	server = TestServer.start(new FormsApp());
-
-}
-
-@AfterAll
-static void stopServer () {
-
-	if (server != null) {
-		server.close();
-	}
-
-	DBUtil.stop();
+	fixture = TestFixture.open(it -> {
+		// 本番の入口と同じ手順（書いた順に走り、閉じるときに DB も止まる）
+		it.startup(Bootstrap.STARTUP);
+		server = it.server(new FormsApp());
+	});
 
 }
 ```
@@ -9737,8 +10247,24 @@ The order is fixed.
 3. `DBUtil.load(...)` — connect
 4. `TestServer.start(app)`
 
-**Close the server, then call `DBUtil.stop()`.** `@AutoClose` runs after `@AfterAll`, so
-in DB tests put both in `@AfterAll`.
+Steps 2 and 3 come straight from the app's own startup steps ([`Startup`](./execution)).
+
+`TestFixture` cleans up **only what was set up through it**, in reverse order
+(so the server closes before the DB stops).
+
+| What to set up | How | Cleanup |
+| --- | --- | --- |
+| Configuration | `it.conf("...")` | Puts the previous configuration back |
+| Startup steps | `it.startup(Bootstrap.STARTUP)` | Runs the cleanups written in the steps |
+| Server | `it.server(new App())` | Stops it |
+| Mail | `it.mail()` (returns the unsent, collected messages) | Puts the previous transport back |
+| Tracing | `it.tracer(...)` | Puts the previous one back |
+| Anything else you swap | `it.swap("name", AppClock::replace, value)` | Puts the previous one back |
+| Anything you set up yourself | `it.own("name", cleanup)` | Runs that cleanup |
+
+- If setup fails halfway, what was done so far is cleaned up and the original exception is thrown. One failing cleanup does not stop the rest, and every failure is kept (suppressed)
+- **Only one can be open at a time.** A nested one, or a second one from a parallel test, throws
+- **It leaves alone what was already there.** It does not stop a DB connected elsewhere, and does not empty tables
 
 ### Emptying tables
 
@@ -9989,7 +10515,7 @@ Key '/' may not be followed by token: '*'
 ## Every key
 
 **Everything jimble reads is here.** A key that is not in this list is a key jimble does
-not read — a typo is silently ignored. The values shown are the **defaults**, so leave out
+not read — a mistake is [reported at startup](#catching-mistakes-at-startup). The values shown are the **defaults**, so leave out
 anything you are not changing.
 
 > [!NOTE]
@@ -10013,6 +10539,8 @@ server {
 	idle_timeout         = 60s      # how long a connection doing nothing is kept
 	compression          = true     # gzip text responses (1KB and up)
 	trust_proxy          = false    # false until it sits behind a load balancer (see below)
+	trusted_proxies      = []       # proxies to trust (IP / CIDR). Write it when there are two or more hops
+	client_ip_header     = ""       # header that carries the client IP (e.g. CF-Connecting-IP)
 	access_log           = true     # turning it off is faster, and leaves no trace
 	bot_access_log       = true     # keep bot access logs separate
 	access_log_mask      = []       # extra query names whose values the access log hides (token etc. are hidden anyway)
@@ -10027,6 +10555,10 @@ server {
 
 metrics {
 	enabled = true                  # whether to record metrics
+}
+
+validation {
+	internal_error = "throw"        # a validator itself failed: throw = 500 / invalid = 422 (as up to 3.5)
 }
 
 router {
@@ -10077,7 +10609,7 @@ assets {
 
 template {
 	package      = "gg.jte.generated.precompiled"   # output of precompilation
-	content_type = "text/html; charset=utf-8"
+	content_type = "Html"                           # Html | Plain (how jte escapes; not the Content-Type of the response)
 	json_fallback = false   # when a view() page is asked for Accept: application/json, return the template's data as JSON
 }
 
@@ -10189,7 +10721,7 @@ hash {
 
 rate_limit {
 	enabled = true
-	store   = "db"     # db | memory | redis
+	store   = "memory" # memory | redis | db
 }
 
 altcha {
@@ -10318,7 +10850,7 @@ db {
 }
 
 db_sticky {
-	use = false   # after a write, send reads in the same request to the write side
+	use = true    # after a write, send reads in the same request to the write side
 }
 
 log {
@@ -10342,6 +10874,7 @@ migration {
 codegen {
 	package        = "db"   # package the generated code goes in
 	exclude_tables = []     # tables left out of code generation
+	exact_types    = false  # BigDecimal for decimals, boxed types for nullable numbers and booleans (since 3.6.0)
 }
 
 mq {
@@ -10390,7 +10923,7 @@ batch {
 
 batch_manager {
 	enabled  = false                    # an empty user or password means no screen at all
-	path     = "/batch-manager"
+	path     = "/jimble/batch/manager"
 	realm    = "jimble batch manager"
 	username = ${?BATCH_MANAGER_USER}
 	password = ${?BATCH_MANAGER_PASSWORD}
@@ -10415,14 +10948,69 @@ mcp {
 	instructions    = ""          # instructions for the model (returned by server/discover)
 	page_size       = 100         # rows per page in listings
 	allowed_origins = []          # allowed origins
+	validate_input  = true        # check arguments against inputSchema before the tool runs
+	validate_output = warn        # check results against outputSchema (off / warn / error; unset: warn locally, off elsewhere)
+	strict_schema   = false       # fail registration when a declared condition has no effect (false: WARN only)
+	exact_decimals  = false       # keep decimals as written (BigDecimal) instead of Double
 }
 
 jimble {
+	conf_check           = "warn"   # on a mistake in the configuration: warn | error (stops startup) | off (since 3.6.0)
+	app_keys             = []       # keys of your app (["shop"] etc.). Once written, undeclared top-level keys are mistakes too. When absent, only near-misses are reported (since 3.6.0)
 	io.buffer_size       = 64KiB    # chunk size when sending files and streams / cap for buffering JSON
 	read_only_container  = false    # running in a container you cannot write to
 
 	# server.port also takes -Djimble.server.port=8080 (the system property wins)
 }
+```
+
+## Catching mistakes at startup
+
+**Unknown keys, wrong types and missing units are reported at startup, with the place and the fix** (since 3.6.0).
+Until then, `server.prt = 12345` was silently ignored and the server ran on the default port 9000.
+
+```
+設定を確かめてください（1 件）:
+  - server.prt: 知らないキーです（書いても効きません）。port ではありませんか（application.conf:3）。綴りを直すか、使っていなければ消してください
+```
+
+| `jimble.conf_check` | |
+| --- | --- |
+| `warn` (default) | Logs a WARN and carries on. Upgrading never stops an app |
+| `error` | Throws, listing every mistake at once. **New projects use this** |
+| `off` | Does not check |
+
+`JimbleServer.start` checks the web, DB and common keys by itself. **If you use batches, MQ or MCP, pass their schemas yourself**
+(the classpath is never scanned). Put it at the top of `Bootstrap`, so it runs before the database connection.
+
+```java
+ConfCheck.enforce(WebConfSchema.schema(), BatchConfSchema.schema(), MqConfSchema.schema());
+```
+
+| Schema | Keys |
+| --- | --- |
+| `UtilConfSchema` (always included) | `jimble` `metrics` `paging` `cipher` `hash` `mail` `async` |
+| `DbConfSchema` | `db` `redis` `migration` `codegen` `cache` `sql` `sql_cache` `log` `db_sticky` |
+| `WebConfSchema` (includes the DB schema) | `server` `cookie` `session` `auth` and so on |
+| `BatchConfSchema` / `MqConfSchema` | `batch` `scheduler` / `mq` |
+| `BatchManagerConfSchema` / `McpConfSchema` | `batch_manager` / `mcp` |
+
+If keys of a module you did not pass are present (`mq { ... }`), they are reported as "not checked".
+
+**Your own keys are not refused.** Top-level names such as `shop { ... }` are yours; only near-misses of jimble's names, like `sever`, are pointed out.
+Declare `jimble.app_keys = ["shop"]` and undeclared top-level keys become mistakes too, so `sever { ... }` also stops startup under `error`.
+If you add keys inside jimble's names, such as `server.my_option`, list them there as well.
+
+**Values are never printed** — only the key, the file name and the line.
+
+### Reading the list from a program
+
+Keys, types, defaults and whether they are secret come from the same definition.
+
+```java
+WebConfSchema.schema().toData()         // the list of keys
+WebConfSchema.schema().toJsonSchema()   // JSON Schema for editors
+ConfCheck.inspect(Conf.conf(), WebConfSchema.schema()).toData()   // the result of the check (no exception, no log)
 ```
 
 ## Connecting to a Redis Cluster
@@ -11710,20 +12298,26 @@ or a new environment.
 ```java
 public final class Bootstrap {
 
+	public static final Startup STARTUP = Startup.named("app")
+		.step("conf", () -> ConfCheck.enforce(WebConfSchema.schema(), MqConfSchema.schema(), BatchConfSchema.schema()))
+		.step("migration", Migration::install)
+		.step("DB", () -> DBUtil.load(Conf.conf().config(), Bootstrap.class), DBUtil::stop).after("migration")
+		.step("batch tables", () -> BatchTables.install(DBUtil.getMainDB())).after("DB")
+		.step("queue table", () -> new MqQueue(NoticeExecutor.QUEUE_NAME).install()).after("DB")
+		.build();
+
 	public static void load () {
 
-		Migration.install();                                  // before DBUtil.load
-
-		// if it cannot connect, SqlExecuteException (DB_007) stops the startup
-		DBUtil.load(Conf.conf().config(), Bootstrap.class);
-
-		BatchTables.install(DBUtil.getMainDB());
-		new MqQueue(NoticeExecutor.QUEUE_NAME).install();
+		STARTUP.run();
 
 	}
 
 }
 ```
+
+`Startup` **only runs what you wrote, in the order you wrote it**: it neither reorders nor discovers steps.
+Write ordering rules with `after`; break one and it throws before running anything
+([Execution model](./execution)).
 
 **Call the same thing from your tests.** Set the tests up separately and you get the state
 where **only the tests pass** once an entry point changes.
@@ -11773,6 +12367,21 @@ The HTTP headers are visible at `onUpgrade` and nowhere else.
 **Cause**: that is how it is. Exactly-once cannot be built.
 
 **Fix**: write it so that running it again changes nothing. [MQ](./mq) has the details.
+
+## A batch failed, but cron sees success
+
+**Cause**: the exit code is decided with `result.isExecuted()`. It means "it ran", so it is `true` even when the batch threw or was canceled.
+
+**Fix**: use `System.exit(result.exitCode(ExitCodePolicy.completed_only))` ([Batch](./batch)).
+
+## An MCP tool does not run and says the arguments are wrong
+
+**Cause**: since 3.6.0 a tool does not run when the arguments do not match its `inputSchema`.
+The usual three: a number sent as a string (`"page":"2"`), `null` sent to mean "not given",
+and an array of strings whose items are declared as `JsonSchema.object()`.
+
+**Fix**: the response names each position and how to fix it. If the declaration is what is wrong, use `nullable()` or
+`JsonSchema.ofString()` ([MCP](./mcp)).
 
 ## A HOCON comment breaks the config
 
@@ -11908,13 +12517,51 @@ DB values are **read and written by column (`Column`)**. The column versions **f
 | `putDataTakeCare(Column, value)` | Matches the shape already there (flat if there is no nesting) |
 | `flattenTable(Table)` / `extractTableData(Table)` | Flatten / pull out. **`null` if it is not there** |
 
+For a nested `Data` or a list, the name says **whether you only read or create it when missing** (since 3.6.0).
+
+```java
+@Test
+@DisplayName("D-323 find は読むだけ、getOrCreate は無ければ作って入れる")
+void findReadsAndGetOrCreateWrites () {
+
+	Data data = new Data();
+
+	// 読むだけ。無ければ空の Optional で、キーは増えない
+	String theme = data.findData("settings").map(s -> s.getString("theme")).orElse("light");
+	List<String> tags = data.findList("tags", String.class).orElse(List.of());
+
+	assertEquals("light", theme);
+	assertTrue(tags.isEmpty());
+	assertTrue(data.isEmpty());
+
+	// 無ければ作って入れる。書いた値は data に残る
+	data.getOrCreateData("settings").put("theme", "dark");
+	data.getOrCreateStringList("tags").add("java");
+
+	assertEquals("dark", data.findData("settings").orElseThrow().getString("theme"));
+	assertEquals(List.of("java"), data.getStringList("tags"));
+
+}
+```
+
+| When it is missing | Methods | Does it change the Data? |
+| --- | --- | --- |
+| An empty `Optional` | `findData` / `findDataList` / `findList(key, type)` | **No** |
+| `null` | `getData` / `getDataList` / `getStringList` and so on | `getData` / `getDataList` replace a stored `Map` with a `Data` |
+| Created and stored | `getOrCreateData` / `getOrCreateDataList` / `getOrCreateStringList` and so on | **Yes.** What you get back is always what is stored |
+| A default or an empty string | `getInt(key, default)` and so on / `getStringOptional` | No |
+
+- **`find` returns empty both for a missing key and for `null`.** To tell them apart, also check `containsKey(key)`
+- `findData` / `findDataList` return the stored object itself when it is a `Data` (writes reach the original). For a `Map` or JSON text you get **a copy that cannot be changed**. `findList` always returns such a copy
+- `getOrCreate` **replaces** a stored value of a different type (a `Map`, JSON text, a list of numbers through `getOrCreateStringList`) with the converted one
+- On a `readOnlyCopy()` (`context.session().data()` included), `getOrCreate` always throws `UnsupportedOperationException`, and what `find` returns cannot be written to either
+
 > [!TRAP]
-> **The Optional variants — `getDataOptional`, `getStringListOptional` and the rest — write to the Data.**
-> As the name says, when the key is missing they **create an empty value, `put` it** and then return it,
-> so a value written with `data.getDataOptional("x").put(...)` stays.
-> The price is that reading alone adds keys. Call one just before serialising to JSON, or inside a loop,
-> and the output changes. A value that is already there is not rewritten.
-> `getStringOptional` just returns an empty string and does not write.
+> **The older `getDataOptional`, `getStringListOptional` and the rest change the Data, despite the name.**
+> They do not return a `java.util.Optional`; when the key is missing they create an empty value, **`put` it** and return it, so reading alone adds keys.
+> Call one just before serialising to JSON, or inside a loop, and the output changes. Their behaviour stays as it is throughout 3.x,
+> but in new code use `findData` or `getOrCreateData`. `getStringOptional` just returns an empty string and does not write.
+> `getEnumOptional` returns a `java.util.Optional` and does not write.
 
 > [!TRAP]
 > **You cannot tell "missing" from "0".** When the key is missing, `null` or blank, `getString` returns `null`,
@@ -12244,7 +12891,7 @@ String value = DBValue.getString(db, "last_imported_at", "");
 | Numbers and parsing | `Parse.parseInt` and friends (**they do not throw on failure**) |
 | Regular expressions | `Patterns` (email, URL, domain, phone) |
 | Files | `FileUtil` / `IOUtil` (a failure in `copy` / `readLines` is an `UncheckedIOException`) / `FileCharDetecter` (character encoding detection) |
-| Threads | `VirtualThreadManager` / `ThreadManager` ([Execution model](./execution)) |
+| Parallel work | `VirtualThreadManager` / `ThreadManager` (`submit`, then `joinOrThrow`; [Execution model](./execution)) |
 | Measurement | `StopWatch` |
 
 > [!NOTE]
@@ -12750,6 +13397,7 @@ Every one of these **silently did something else in 1.x**. Find them with your t
 > `paging()` reads `?page=abc` leniently on the framework side and gives page 1.
 
 The Optional variants such as `getDataOptional` / `getStringListOptional` still "create an empty one and put it in if missing", as the name says (a value written with `data.getDataOptional("x").put(...)` stays). An existing value is not rewritten.
+Since 3.6.0 you can choose by name: `getOrCreateData` and friends create and store, `findData` and friends only read ([Utilities](./util)).
 
 ### Web
 
