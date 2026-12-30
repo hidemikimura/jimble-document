@@ -8811,7 +8811,7 @@ export PATH="$PWD/jimble-cli/build/install/jimble/bin:$PATH"
 
 ```bash
 $ jimble version
-jimble 3.6.1-SNAPSHOT
+jimble 3.6.2-SNAPSHOT
 ```
 
 毎回書きたくなければ、`~/.zshrc` に上の `export` を足すか、リンクを張ってください。
@@ -8834,7 +8834,7 @@ ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
 ### 手元でビルドした jimble を使うとき
 
 `jimble new` が作る `build.gradle.kts` は、**CLI をビルドした版**を参照します。
-公開していない版（`3.6.1-SNAPSHOT` など）なら、**先にローカルへ publish**してください。
+公開していない版（`3.6.2-SNAPSHOT` など）なら、**先にローカルへ publish**してください。
 
 ```bash
 ./gradlew publishToMavenLocal
@@ -8970,9 +8970,9 @@ jar の `Implementation-Version` を読んでいます。
 ```kotlin
 plugins {
 	application
-	id("io.jimble.jte") version "3.6.0"
-	id("io.jimble.run") version "3.6.0"
-	id("io.jimble.db")  version "3.6.0"
+	id("io.jimble.jte") version "3.6.1"
+	id("io.jimble.run") version "3.6.1"
+	id("io.jimble.db")  version "3.6.1"
 }
 ```
 
@@ -9017,9 +9017,9 @@ rootProject.name = "memo"
 // build.gradle.kts
 plugins {
 	application
-	id("io.jimble.jte") version "3.6.0"   // src/main/jte を使うなら
-	id("io.jimble.run") version "3.6.0"   // ホットリロードを使うなら
-	id("io.jimble.db")  version "3.6.0"   // DB を使うなら
+	id("io.jimble.jte") version "3.6.1"   // src/main/jte を使うなら
+	id("io.jimble.run") version "3.6.1"   // ホットリロードを使うなら
+	id("io.jimble.db")  version "3.6.1"   // DB を使うなら
 }
 
 repositories {
@@ -9035,7 +9035,7 @@ java {
 }
 
 dependencies {
-	implementation("io.jimble:jimble-web:3.6.0")
+	implementation("io.jimble:jimble-web:3.6.1")
 
 	testImplementation(platform("org.junit:junit-bom:5.11.4"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -9069,7 +9069,7 @@ jimbleRun {
 >
 > ```
 > Dependency resolution is looking for a library compatible with JVM runtime version 21,
-> but 'io.jimble:jimble-web:3.6.0' is only compatible with JVM runtime version 25 or newer
+> but 'io.jimble:jimble-web:3.6.1' is only compatible with JVM runtime version 25 or newer
 > ```
 
 ## どれを依存に足すか
@@ -9748,7 +9748,7 @@ Content-Type まで通しで確かめられます。注釈はありません。J
 
 ```kotlin
 dependencies {
-	testImplementation("io.jimble:jimble-test:3.6.0")   // jimble-web と同じ版
+	testImplementation("io.jimble:jimble-test:3.6.1")   // jimble-web と同じ版
 
 	testImplementation(platform("org.junit:junit-bom:6.1.3"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -10597,13 +10597,18 @@ mq {
 	stale             = 10m    # これだけ running のままなら落ちたとみなす（waiting に戻し、リトライの1回と数える）。一番長い処理より長くする
 	recover_interval  = 1m     # running のまま残った行を戻す間隔。0s なら起動のときだけ（2.7.8 から）
 
-	# 実行種別ごとのワーカーの数（並んで処理する数）。書かなければ種別ごとの既定。
+	# 実行種別ごとのワーカーの数（並んで処理する数）。書かなければ種別ごとの既定（下の値）。種別は Executor の executeType() で選ぶ。
 	# DB から取るのはキューごとに1本の取り出し役なので、増やしても待っているときの接続は増えない。
 	# 取り出し役は手の空いたワーカーの数だけまとめて取るので、増やせば秒あたりの件数も伸びる。
 	# プール（db.*.maximum_pool_size）は、ワーカーの数＋取り出し役の1本より多くしておく
 	thread_count {
-		short_time = 2
-		long_time  = 8
+		short_minus_time = 1   # ごく短い（〜数百ミリ秒）
+		short_time       = 2   # 短い（〜1秒）
+		short_plus_time  = 3   # やや短い（〜数秒）
+		middle_time      = 4   # ふつう（〜十数秒）
+		middle_plus_time = 5   # やや長い（〜1分）
+		long_time        = 8   # 長い（〜数分）
+		long_plus_time   = 9   # とても長い（それ以上）
 	}
 
 	hint           = off   # 仕事のある印。off | memory | redis（2.7.8 から。データソースを並べたら redis を勧める）

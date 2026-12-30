@@ -681,13 +681,18 @@ mq {
 	stale             = <span class="h-n">10m</span>    <span class="h-c"># this long as running counts as dead (sent back to waiting, counted as one retry)</span>
 	recover_interval  = <span class="h-n">1m</span>     <span class="h-c"># how often rows left running are put back; 0s means only at startup (since 2.7.8)</span>
 
-	<span class="h-c"># Workers per execution type (how many run in parallel). Left out, each type's own default is used.</span>
+	<span class="h-c"># Workers per execution type (how many run in parallel). Left out, each type uses its default (the values below).</span>
 	<span class="h-c"># One poller per queue reads the DB, so more workers do not add connections while idle.</span>
 	<span class="h-c"># The poller claims as many rows as there are idle workers, so more workers also means more messages per second.</span>
 	<span class="h-c"># Keep the pool (db.*.maximum_pool_size) larger than the workers plus one for the poller</span>
 	thread_count {
-		short_time = <span class="h-n">2</span>
-		long_time  = <span class="h-n">8</span>
+		short_minus_time = <span class="h-n">1</span>   <span class="h-c"># very short (up to a few hundred ms)</span>
+		short_time       = <span class="h-n">2</span>   <span class="h-c"># short (up to 1 second)</span>
+		short_plus_time  = <span class="h-n">3</span>   <span class="h-c"># fairly short (up to a few seconds)</span>
+		middle_time      = <span class="h-n">4</span>   <span class="h-c"># medium (up to 10-odd seconds)</span>
+		middle_plus_time = <span class="h-n">5</span>   <span class="h-c"># fairly long (up to 1 minute)</span>
+		long_time        = <span class="h-n">8</span>   <span class="h-c"># long (up to a few minutes)</span>
+		long_plus_time   = <span class="h-n">9</span>   <span class="h-c"># very long (anything longer)</span>
 	}
 
 	hint           = off   <span class="h-c"># work hints: off | memory | redis (since 2.7.8; redis is recommended with many data sources)</span>

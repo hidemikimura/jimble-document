@@ -673,13 +673,18 @@ mq {
 	stale             = <span class="h-n">10m</span>    <span class="h-c"># これだけ running のままなら落ちたとみなす（waiting に戻し、リトライの1回と数える）。一番長い処理より長くする</span>
 	recover_interval  = <span class="h-n">1m</span>     <span class="h-c"># running のまま残った行を戻す間隔。0s なら起動のときだけ（2.7.8 から）</span>
 
-	<span class="h-c"># 実行種別ごとのワーカーの数（並んで処理する数）。書かなければ種別ごとの既定。</span>
+	<span class="h-c"># 実行種別ごとのワーカーの数（並んで処理する数）。書かなければ種別ごとの既定（下の値）。種別は Executor の executeType() で選ぶ。</span>
 	<span class="h-c"># DB から取るのはキューごとに1本の取り出し役なので、増やしても待っているときの接続は増えない。</span>
 	<span class="h-c"># 取り出し役は手の空いたワーカーの数だけまとめて取るので、増やせば秒あたりの件数も伸びる。</span>
 	<span class="h-c"># プール（db.*.maximum_pool_size）は、ワーカーの数＋取り出し役の1本より多くしておく</span>
 	thread_count {
-		short_time = <span class="h-n">2</span>
-		long_time  = <span class="h-n">8</span>
+		short_minus_time = <span class="h-n">1</span>   <span class="h-c"># ごく短い（〜数百ミリ秒）</span>
+		short_time       = <span class="h-n">2</span>   <span class="h-c"># 短い（〜1秒）</span>
+		short_plus_time  = <span class="h-n">3</span>   <span class="h-c"># やや短い（〜数秒）</span>
+		middle_time      = <span class="h-n">4</span>   <span class="h-c"># ふつう（〜十数秒）</span>
+		middle_plus_time = <span class="h-n">5</span>   <span class="h-c"># やや長い（〜1分）</span>
+		long_time        = <span class="h-n">8</span>   <span class="h-c"># 長い（〜数分）</span>
+		long_plus_time   = <span class="h-n">9</span>   <span class="h-c"># とても長い（それ以上）</span>
 	}
 
 	hint           = off   <span class="h-c"># 仕事のある印。off | memory | redis（2.7.8 から。データソースを並べたら redis を勧める）</span>
