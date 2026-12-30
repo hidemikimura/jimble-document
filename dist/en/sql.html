@@ -278,6 +278,64 @@ collapsing it to <code>IN (NULL)</code> <strong>matches no row and quietly retur
 <p><strong>Compare with <code>NULL</code> using <code>is_null()</code> / <code>is_not_null()</code>.</strong>
 <code>eq(null)</code> / <code>not(null)</code> throw <code>SqlBuildException</code> while the SQL is being built, because <code>= NULL</code> matches no row.</p>
 </div>
+<h3 id="values-that-do-not-fit-the-column-type-are-refused-340">Values that do not fit the column type are refused (3.4.0)<a class="anchor" href="#values-that-do-not-fit-the-column-type-are-refused-340">#</a></h3>
+<pre class="code"><code class="lang-java">.where(Post.id.eq(<span class="h-s">"abc"</span>))        <span class="h-c">// SqlBuildException</span>
+.where(Post.id.eq(<span class="h-s">"12"</span>))         <span class="h-c">// fine (text that reads as a number)</span>
+.where(Post.published.eq(<span class="h-s">"true"</span>)) <span class="h-c">// SqlBuildException</span>
+</code></pre>
+<p>When MySQL / MariaDB compare a numeric column with text, they read <code>'abc'</code> as <strong>0</strong> and <code>'12abc'</code> as <strong>12</strong>. Nothing fails,
+so a wrong value <strong>quietly matched the wrong row</strong> (on MariaDB, <code>DELETE ... WHERE id = '12abc'</code> deletes row 12).
+jimble checks the value against the type of the generated column and throws <code>SqlBuildException</code> before anything is sent.</p>
+<table>
+<thead>
+<tr>
+<th>Column type</th>
+<th>Accepted</th>
+<th>Refused</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>long</code> / <code>int</code> / <code>double</code></td>
+<td>Any number type, <code>Boolean</code>, text that reads as a number (<code>&quot;12&quot;</code> <code>&quot; 12 &quot;</code> <code>&quot;+1.5&quot;</code> <code>&quot;1e3&quot;</code>)</td>
+<td>Empty text, <code>&quot;abc&quot;</code> <code>&quot;12abc&quot;</code> <code>&quot;12,000&quot;</code> <code>&quot;NaN&quot;</code>, full-width digits, dates, enums, <code>UUID</code>, <code>Data</code>, binary</td>
+</tr>
+<tr>
+<td><code>boolean</code></td>
+<td><code>Boolean</code>, any number type, text that reads as a number (<code>&quot;1&quot;</code> <code>&quot;0&quot;</code>)</td>
+<td><strong><code>&quot;true&quot;</code> <code>&quot;false&quot;</code></strong> (MySQL reads both as 0), empty text, and the same types as above</td>
+</tr>
+<tr>
+<td><code>Date</code></td>
+<td><code>Date</code>, <code>Timestamp</code>, java.time dates and date-times, date-shaped text (<code>&quot;2026-12-01&quot;</code> <code>&quot;2026/12/01 10:00&quot;</code> <code>&quot;2026-12-01T10:00:00+09:00&quot;</code> <code>&quot;20261201&quot;</code>), numbers of the same shape, 0</td>
+<td><code>&quot;abc&quot;</code>, empty text, <code>&quot;2026-12&quot;</code>, <code>&quot;2026-13-01&quot;</code>, epoch seconds and milliseconds, a time alone, <code>Boolean</code>, enums, <code>UUID</code>, <code>Data</code>, binary</td>
+</tr>
+<tr>
+<td><code>String</code> / <code>Data</code></td>
+<td>Everything</td>
+<td>Nothing</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Checked: <code>eq</code> <code>not</code> <code>gt</code> <code>lt</code> <code>ge</code> <code>le</code> <code>between</code> (both ends) <code>in</code> <code>not_in</code> (each element). Text matching such as <code>like</code>, columns and expressions (<code>Dsl</code>), and subqueries are not checked</li>
+<li>Markers in <code>SQL.template</code> are checked at <code>bind</code></li>
+<li><strong>Values are never converted.</strong> What passes reaches the DB exactly as before (PostgreSQL still refuses to compare a <code>bigint</code> column with <code>&quot;12&quot;</code>)</li>
+<li>The message names the column and the types, never the value</li>
+</ul>
+<div class="callout callout-trap"><p class="callout-title">Trap</p>
+<p><strong>Pass request text straight through and a non-numeric input (<code>?id=abc</code>) becomes a 500.</strong>
+<a href="./validation">Validate</a> first, or convert with <code>getLong</code> and the like. When a search box is empty, leave the condition out.</p>
+</div>
+<div class="callout callout-note"><p class="callout-title">Note</p>
+<p><strong>Some places are not checked:</strong> <code>apply(Data)</code>, columns of <code>SQL.sub(...)</code>, <code>TemporaryColumn</code>, subclasses of <code>Column</code>, and the values of <code>UPDATE ... SET</code> and <code>INSERT</code>.
+For <code>SET</code> and <code>INSERT</code>, MySQL / MariaDB in strict mode and PostgreSQL refuse the value themselves (with strict removed from <code>sql_mode</code>, a 0 is stored silently).
+<strong>Generated code left over from codegen 3.3.0 or earlier can refuse correct values too.</strong> On PostgreSQL, it has <code>interval</code>, range and array types, and your own types whose name contains
+<code>int</code> / <code>date</code> (<code>fingerprint</code>, say), as <code>int</code> or <code>Date</code> columns. Run <code>./gradlew codegen</code> again and they become <code>String</code> (domains: the underlying type), so correct values pass (<a href="./codegen">Type mapping</a>).
+<strong>A number given to a <code>String</code> column passes too.</strong> On MySQL <code>code = 12</code> also matches <code>'12abc'</code>, so pass it as text.</p>
+</div>
+<p>If you cannot fix the callers right after upgrading, <code>sql.value_check = warn</code> logs a WARN instead of throwing (once per column and type).
+<strong>While it is on, wrong values keep matching the wrong rows, as before.</strong> The setting goes away in 4.0.</p>
 <h2 id="exists-correlated-subqueries"><code>EXISTS</code> (correlated subqueries)<a class="anchor" href="#exists-correlated-subqueries">#</a></h2>
 <p>Pass a subquery to <code>Dsl.exists(...)</code> / <code>Dsl.notExists(...)</code> (since 3.3.0).</p>
 <pre class="code"><code class="lang-java"><span class="h-c">// Posts that have a published comment</span>
@@ -640,6 +698,7 @@ To compare with NULL, build a separate template that uses <code>is_null()</code>
 <strong>An empty list is refused as well</strong> (just as <code>in</code> refuses one).
 <strong>So are SQL parts such as columns and expressions</strong> (the marker is already a <code>?</code>, so the part object itself would be sent).
 To compare with a column, build a template with that column in place of the marker.
+<strong>Nor values that do not fit the column type</strong> (3.4.0; the <a href="#values-that-do-not-fit-the-column-type-are-refused-340">same rules</a> are applied at <code>bind</code>).
 <strong><code>starts_with</code> / <code>contains</code> / <code>ends_with</code> cannot take a marker</strong> (they turn the value into a string with <code>%</code>).
 Use <code>like(Dsl.param(&quot;q&quot;))</code> and bind the value with the <code>%</code> added and escaped.</p>
 </div>
@@ -899,6 +958,7 @@ An unclosed one is picked up at the end of the execution (F-D-16), but that
 		<ul>
 			<li class="level-2"><a href="#selecting">Selecting</a></li>
 			<li class="level-2"><a href="#conditions">Conditions</a></li>
+			<li class="level-3"><a href="#values-that-do-not-fit-the-column-type-are-refused-340">Values that do not fit the column type are refused (3.4.0)</a></li>
 			<li class="level-2"><a href="#exists-correlated-subqueries">EXISTS (correlated subqueries)</a></li>
 			<li class="level-2"><a href="#joins">Joins</a></li>
 			<li class="level-3"><a href="#index-hints-mysql">Index hints (MySQL)</a></li>

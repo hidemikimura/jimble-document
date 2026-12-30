@@ -597,7 +597,7 @@ java -cp app.jar io.jimble.db.cli.JimbleDbCli migrateCheck --migration-dir shop
 <td><code>long</code></td>
 </tr>
 <tr>
-<td><code>tinyint</code> / <code>bool</code></td>
+<td><code>tinyint</code>（<code>bool</code> も同じ）</td>
 <td><strong><code>boolean</code></strong></td>
 </tr>
 <tr>
@@ -621,12 +621,12 @@ java -cp app.jar io.jimble.db.cli.JimbleDbCli migrateCheck --migration-dir shop
 <td><code>Data</code></td>
 </tr>
 <tr>
-<td>そのほか（<code>blob</code> / <code>enum</code> など）</td>
+<td>そのほか（<code>blob</code> / <code>enum</code> / <code>time</code> / <code>year</code> / <code>point</code> など）</td>
 <td><code>String</code></td>
 </tr>
 </tbody>
 </table>
-<p>PostgreSQL では次も同じ扱いになります。</p>
+<p>PostgreSQL では次のとおりです。</p>
 <table>
 <thead>
 <tr>
@@ -636,11 +636,11 @@ java -cp app.jar io.jimble.db.cli.JimbleDbCli migrateCheck --migration-dir shop
 </thead>
 <tbody>
 <tr>
-<td><code>bigserial</code></td>
+<td><code>bigint</code> / <code>bigserial</code></td>
 <td><code>long</code></td>
 </tr>
 <tr>
-<td><code>serial</code> / <code>smallserial</code></td>
+<td><code>integer</code> / <code>smallint</code> / <code>serial</code> / <code>smallserial</code></td>
 <td><code>int</code></td>
 </tr>
 <tr>
@@ -652,11 +652,34 @@ java -cp app.jar io.jimble.db.cli.JimbleDbCli migrateCheck --migration-dir shop
 <td><code>boolean</code></td>
 </tr>
 <tr>
-<td><code>jsonb</code></td>
+<td><code>date</code> / <code>timestamp</code> / <code>timestamp with time zone</code></td>
+<td><code>java.util.Date</code></td>
+</tr>
+<tr>
+<td><code>json</code> / <code>jsonb</code></td>
 <td><code>Data</code></td>
+</tr>
+<tr>
+<td>ドメイン（<code>CREATE DOMAIN</code>）</td>
+<td><strong>元の型と同じ</strong>（<code>CREATE DOMAIN user_id AS bigint</code> なら <code>long</code>）</td>
+</tr>
+<tr>
+<td>そのほか（<code>text</code> / <code>uuid</code> / <code>time</code> / <code>interval</code> / <code>point</code> / 範囲型 / 配列 / 独自の <code>enum</code> など）</td>
+<td><code>String</code></td>
 </tr>
 </tbody>
 </table>
+<p>桁数や <code>unsigned</code> などの飾りは見ません（<code>bigint(20) unsigned</code> も <code>bigint</code> と同じです）。</p>
+<div class="callout callout-note"><p class="callout-title">補足</p>
+<p><strong>3.3.0 までは、型の名前に <code>int</code> や <code>date</code> を含むかで決めていました。</strong>
+そのため <code>interval</code>・<code>point</code>・<code>int4range</code>・<code>integer[]</code> や、<code>fingerprint</code> のような独自の型が <code>int</code> に、<code>daterange</code> が <code>Date</code> になり、
+生成されたアクセサは読むと例外になっていました。<code>int</code> などを含まない名前のドメインは、元の型に関係なく <code>String</code> でした。</p>
+</div>
+<div class="callout callout-trap"><p class="callout-title">落とし穴</p>
+<p><strong>PostgreSQL の <code>interval</code>・<code>point</code>・範囲型・配列・独自の <code>enum</code> の列は、文字のまま書き込めません。</strong>
+読むのは <code>String</code>（<code>1 days</code>・<code>[1,5)</code>・<code>{1,2}</code> など）で読めますが、書くと「型が違う」という DB のエラーになります。
+アクセサで書くなら、接続の URL に <code>stringtype=unspecified</code> を付けてください（文字の型を DB に決めさせる、PostgreSQL のドライバの設定です。その接続のすべての文字に効きます）。</p>
+</div>
 <div class="callout callout-trap"><p class="callout-title">落とし穴</p>
 <p><strong><code>tinyint</code> は桁数に関係なく <code>boolean</code></strong> です。<code>tinyint(4)</code> に 0/1 以外を入れているなら
 <code>smallint</code> にしてください。

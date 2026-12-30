@@ -58,7 +58,7 @@ jimble が目指すのは **読む人が上から順に追えること** です�
 | Model Context Protocol のサーバー | [MCP](./mcp) |
 | CLI の入れ方、雛形の生成、ホットリロード | [jimble コマンド](./cli) / [ホットリロード](./hot-reload) |
 | Gradle のタスクと設定 | [Gradle プラグイン](./gradle) |
-| テストの書き方（DB を使うぶんの分け方も） | [テスト](./testing) |
+| テストの書き方（ログイン済み・SQL の本数・DB の分け方も） | [テスト](./testing) |
 | Data・JSON・HTTP クライアント・CSV・暗号 | [ユーティリティ](./util) |
 | ポート・上限・プロキシ・圧縮 | [サーバー設定](./server) |
 | アクセスログ、実行 ID、logback の設定 | [ログ](./log) |
@@ -459,7 +459,7 @@ path("/form", () -> {
 | 登録 | いつ走るか |
 | --- | --- |
 | `before(handler)` | ハンドラの前 |
-| `after(handler)` | ハンドラの後（レスポンスを送る前） |
+| `after(handler)` | レスポンスを送った後（Cookie やヘッダは、もう足せません） |
 | `error(handler)` | 例外が出たとき・どのルートにも当たらなかったとき |
 
 `before` の中で例外を投げると、そこで止まって `error` に行きます。
@@ -1702,7 +1702,7 @@ context.response().code(422);
 | `SqlExecuteException` | SQL が失敗した。`getCode()` でコードが取れる（下の表） | `RuntimeException` |
 | `DuplicateKeyException` | 一意制約に当たった | `SqlExecuteException` |
 | `TransactionException` | トランザクションを確定・開始・巻き戻しできなかった | `SqlExecuteException` |
-| `SqlBuildException` | SQL を組めない（`eq(null)` / `not(null)` など） | `RuntimeException` |
+| `SqlBuildException` | SQL を組めない（`eq(null)` / `not(null)`、数の列に `"abc"` など） | `RuntimeException` |
 | `RedisLockException` | `RedisLock.lock(...)` でロックが取れなかった | `RuntimeException` |
 | `DataConversionException` | Data の値が、あるのに読めない（`getInt` に `"abc"` など） | `IllegalArgumentException` |
 | `JsonParseException` | `Data.fromJsonString` / `Dson.decodes` に壊れた JSON | `IllegalArgumentException` |
@@ -4792,6 +4792,44 @@ OR や括弧は `Dsl.anyOf(...)` / `Dsl.allOf(...)` でまとめます（1.5.0 �
 > **`NULL` との比較は `is_null()` / `is_not_null()` で書きます。**
 > `eq(null)` / `not(null)` は組み立て時に `SqlBuildException` になります。`= NULL` はどの行にも当たらないためです。
 
+### 列の型と合わない値は断ります（3.4.0）
+
+```java
+.where(Post.id.eq("abc"))        // SqlBuildException
+.where(Post.id.eq("12"))         // 通る（数として読める文字）
+.where(Post.published.eq("true")) // SqlBuildException
+```
+
+MySQL / MariaDB は数の列と文字を比べるとき、`'abc'` を **0**、`'12abc'` を **12** と読みます。例外にならないので、
+誤った値が**黙って違う行に当たっていました**（MariaDB では `DELETE ... WHERE id = '12abc'` が 12 の行を消します）。
+jimble は生成された列の型と照らし、DB に投げる前に `SqlBuildException` にします。
+
+| 列の型 | 通す値 | 断る値 |
+| --- | --- | --- |
+| `long` / `int` / `double` | 数の型すべて、`Boolean`、数として読める文字（`"12"` `" 12 "` `"+1.5"` `"1e3"`） | 空文字、`"abc"` `"12abc"` `"12,000"` `"NaN"`、全角の数字、日時、enum、`UUID`、`Data`、バイナリ |
+| `boolean` | `Boolean`、数の型すべて、数として読める文字（`"1"` `"0"`） | **`"true"` `"false"`**（MySQL はどちらも 0 と読みます）、空文字、上と同じ型 |
+| `Date` | `Date`・`Timestamp`・java.time の日付と日時、日時の形の文字（`"2026-12-01"` `"2026/12/01 10:00"` `"2026-12-01T10:00:00+09:00"` `"20261201"`）、同じ形の数、0 | `"abc"`、空文字、`"2026-12"`、`"2026-13-01"`、エポックの秒とミリ秒、時刻だけ、`Boolean`、enum、`UUID`、`Data`、バイナリ |
+| `String` / `Data` | すべて | なし |
+
+- `eq` `not` `gt` `lt` `ge` `le` `between`（両端）`in` `not_in`（要素ごと）を見ます。`like` などの文字の照合、列や式（`Dsl`）、副問い合わせは見ません
+- `SQL.template` の値の印は、`bind` のときに見ます
+- **値は変えません。**通した値は、これまでと同じ形で DB に渡ります（PostgreSQL が `bigint` の列と `"12"` を比べられず断るのも、これまでどおりです）
+- 例外の文には列と型だけを書き、値は出しません
+
+> [!TRAP]
+> **リクエストの文字をそのまま渡すと、数でない入力（`?id=abc`）で 500 になります。**
+> [検査](./validation)を先に通すか、`getLong` などで型を直してから渡してください。検索欄が空なら、条件ごと外します。
+
+> [!NOTE]
+> **見ないところがあります。**`apply(Data)`・`SQL.sub(...)` の列・`TemporaryColumn`・`Column` を継承した列・`UPDATE` の `SET` と `INSERT` の値です。
+> `SET` と `INSERT` は、strict モードの MySQL / MariaDB と PostgreSQL なら DB が断ります（`sql_mode` から strict を外していると、黙って 0 が入ります）。
+> **3.3.0 までの codegen で作った生成物が残っていると、正しい値も断ることがあります。**PostgreSQL の `interval`・範囲型・配列と、名前に `int` / `date` を含む独自の型（`fingerprint` など）が、
+> `int` か `Date` の列になっているためです。`./gradlew codegen` を流し直すと `String`（ドメインは元の型）の列になり、正しい値は通ります（[型の対応](./codegen)）。
+> **`String` の列に数を渡すのも通します。**MySQL では `code = 12` が `'12abc'` にも当たるので、文字にして渡してください。
+
+上げてすぐに直せないときは、`sql.value_check = warn` で例外の代わりに WARN のログにできます（同じ列と型の組は 1 度だけ出ます）。
+**その間は、これまでどおり違う行に当たります。**この設定は 4.0 でなくします。
+
 ## `EXISTS`（相関副問い合わせ）
 
 `Dsl.exists(...)` / `Dsl.notExists(...)` に副問い合わせを渡します（3.3.0 から）。
@@ -5178,6 +5216,7 @@ List<Data> posts    = db.selectListCached(POSTS_IN.bind("site", siteId, "ids", i
 > **空の一覧も渡せません**（`in` に空の一覧を渡せないのと同じ）。
 > **列や式などの SQL の部品も渡せません**（印の場所はもう `?` なので、部品のオブジェクトがそのまま送られてしまいます）。
 > 列と比べるなら、印ではなくその列を置いた template を作ってください。
+> **列の型と合わない値も渡せません**（3.4.0。[列の型と合わない値](#列の型と合わない値は断ります340)と同じ決まりを `bind` のときに見ます）。
 > **`starts_with` / `contains` / `ends_with` には印を置けません**（値に `%` を付けて文字列にするためです）。
 > `like(Dsl.param("q"))` にして、`%` を付けてエスケープした値を `bind` してください。
 
@@ -6579,23 +6618,38 @@ db {
 | DB の型 | Java |
 | --- | --- |
 | `bigint` | `long` |
-| `tinyint` / `bool` | **`boolean`** |
+| `tinyint`（`bool` も同じ） | **`boolean`** |
 | `int` / `smallint` / `mediumint` | `int` |
 | `decimal` / `float` / `double` | `double` |
 | `datetime` / `date` / `timestamp` | `java.util.Date` |
 | `varchar` / `text` など | `String` |
 | `json` | `Data` |
-| そのほか（`blob` / `enum` など） | `String` |
+| そのほか（`blob` / `enum` / `time` / `year` / `point` など） | `String` |
 
-PostgreSQL では次も同じ扱いになります。
+PostgreSQL では次のとおりです。
 
 | DB の型 | Java |
 | --- | --- |
-| `bigserial` | `long` |
-| `serial` / `smallserial` | `int` |
+| `bigint` / `bigserial` | `long` |
+| `integer` / `smallint` / `serial` / `smallserial` | `int` |
 | `numeric` / `real` / `double precision` | `double` |
 | `boolean` | `boolean` |
-| `jsonb` | `Data` |
+| `date` / `timestamp` / `timestamp with time zone` | `java.util.Date` |
+| `json` / `jsonb` | `Data` |
+| ドメイン（`CREATE DOMAIN`） | **元の型と同じ**（`CREATE DOMAIN user_id AS bigint` なら `long`） |
+| そのほか（`text` / `uuid` / `time` / `interval` / `point` / 範囲型 / 配列 / 独自の `enum` など） | `String` |
+
+桁数や `unsigned` などの飾りは見ません（`bigint(20) unsigned` も `bigint` と同じです）。
+
+> [!NOTE]
+> **3.3.0 までは、型の名前に `int` や `date` を含むかで決めていました。**
+> そのため `interval`・`point`・`int4range`・`integer[]` や、`fingerprint` のような独自の型が `int` に、`daterange` が `Date` になり、
+> 生成されたアクセサは読むと例外になっていました。`int` などを含まない名前のドメインは、元の型に関係なく `String` でした。
+
+> [!TRAP]
+> **PostgreSQL の `interval`・`point`・範囲型・配列・独自の `enum` の列は、文字のまま書き込めません。**
+> 読むのは `String`（`1 days`・`[1,5)`・`{1,2}` など）で読めますが、書くと「型が違う」という DB のエラーになります。
+> アクセサで書くなら、接続の URL に `stringtype=unspecified` を付けてください（文字の型を DB に決めさせる、PostgreSQL のドライバの設定です。その接続のすべての文字に効きます）。
 
 > [!TRAP]
 > **`tinyint` は桁数に関係なく `boolean`** です。`tinyint(4)` に 0/1 以外を入れているなら
@@ -8342,7 +8396,7 @@ export PATH="$PWD/jimble-cli/build/install/jimble/bin:$PATH"
 
 ```bash
 $ jimble version
-jimble 3.3.1-SNAPSHOT
+jimble 3.4.1-SNAPSHOT
 ```
 
 毎回書きたくなければ、`~/.zshrc` に上の `export` を足すか、リンクを張ってください。
@@ -8365,7 +8419,7 @@ ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
 ### 手元でビルドした jimble を使うとき
 
 `jimble new` が作る `build.gradle.kts` は、**CLI をビルドした版**を参照します。
-公開していない版（`3.3.1-SNAPSHOT` など）なら、**先にローカルへ publish**してください。
+公開していない版（`3.4.1-SNAPSHOT` など）なら、**先にローカルへ publish**してください。
 
 ```bash
 ./gradlew publishToMavenLocal
@@ -8391,18 +8445,21 @@ my-blog/
 	.gitignore
 	README.md
 	src/main/java/myblog/App.java
+	src/test/java/myblog/AppTest.java
 	src/main/jte/myblog/index.jte
 	conf/application.conf
 	conf/logback.xml
 	conf/migration/my_blog/001_create_note.sql.example
 	AGENTS.md
 	CLAUDE.md
+	.agents/skills/jimble-guide/SKILL.md   （Codex の入口。共通 skill を案内する）
 	.claude/skills/jimble/SKILL.md          （入口。ほかの skill への案内）
 	.claude/skills/jimble-*/SKILL.md        （Web・DB・バッチ・MQ・設定などの分野ごと）
 	.claude/jimble-skills.properties
 ```
 
 **AI への案内も置きます**（`AGENTS.md` と、それを読み込むだけの `CLAUDE.md`、`.claude/skills/` の skill）。
+Codex は `.agents/skills/jimble-guide/SKILL.md` から同じ skill を参照します。
 `.claude/jimble-skills.properties` は置いた skill の控えで、jimble の版を上げたときに
 `./gradlew jimbleSkills` が「手で直していないもの」だけを入れ替えるのに使います（[Gradle プラグイン](./gradle)）。
 
@@ -8495,9 +8552,9 @@ jar の `Implementation-Version` を読んでいます。
 ```kotlin
 plugins {
 	application
-	id("io.jimble.jte") version "3.3.0"
-	id("io.jimble.run") version "3.3.0"
-	id("io.jimble.db")  version "3.3.0"
+	id("io.jimble.jte") version "3.4.0"
+	id("io.jimble.run") version "3.4.0"
+	id("io.jimble.db")  version "3.4.0"
 }
 ```
 
@@ -8542,9 +8599,9 @@ rootProject.name = "memo"
 // build.gradle.kts
 plugins {
 	application
-	id("io.jimble.jte") version "3.3.0"   // src/main/jte を使うなら
-	id("io.jimble.run") version "3.3.0"   // ホットリロードを使うなら
-	id("io.jimble.db")  version "3.3.0"   // DB を使うなら
+	id("io.jimble.jte") version "3.4.0"   // src/main/jte を使うなら
+	id("io.jimble.run") version "3.4.0"   // ホットリロードを使うなら
+	id("io.jimble.db")  version "3.4.0"   // DB を使うなら
 }
 
 repositories {
@@ -8560,7 +8617,7 @@ java {
 }
 
 dependencies {
-	implementation("io.jimble:jimble-web:3.3.0")
+	implementation("io.jimble:jimble-web:3.4.0")
 
 	testImplementation(platform("org.junit:junit-bom:5.11.4"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -8594,7 +8651,7 @@ jimbleRun {
 >
 > ```
 > Dependency resolution is looking for a library compatible with JVM runtime version 21,
-> but 'io.jimble:jimble-web:3.3.0' is only compatible with JVM runtime version 25 or newer
+> but 'io.jimble:jimble-web:3.4.0' is only compatible with JVM runtime version 25 or newer
 > ```
 
 ## どれを依存に足すか
@@ -8611,6 +8668,7 @@ jimbleRun {
 | `io.jimble:jimble-mcp` | MCP サーバー | `jimble-web` |
 | `io.jimble:jimble-json` | JSON の読み書きだけ（jimble のほかを使わないとき） | なし |
 | `io.jimble:jimble-converter` | 型変換だけ（Map・Bean・record・日時のあいだ。jimble のほかを使わないとき） | なし |
+| `io.jimble:jimble-test` | テストの部品（起動・クライアント・ログイン済み・SQL の本数）。**`testImplementation` に書きます**（[テスト](./testing)） | `jimble-web` |
 | `io.jimble:jimble-otel` | OpenTelemetry へトレースを出す（**足したときだけ 0.9MB 増えます**） | `jimble-core` |
 
 **DB のドライバは要りません**（MySQL / MariaDB と PostgreSQL は `jimble-db` が持っています）。
@@ -8795,6 +8853,9 @@ jimbleRun {
 - **アプリ固有の決まりは skill ではなく `AGENTS.md` に書きます。**skill を直すと、次の版に揃えられなくなります
 - 揃えたら `.claude/skills/` と `.claude/jimble-skills.properties` をコミットしてください
 - `AGENTS.md` / `CLAUDE.md` は**無ければ置き、あれば触りません**（`CLAUDE.md` は `@AGENTS.md` と書いて読み込むだけ）
+- Codex の入口 `.agents/skills/jimble-guide/SKILL.md` も、無ければ置きます。共通の `.claude/skills/` を案内するだけなので、規則の写しは増えません。これもコミットしてください
+- 既存の `AGENTS.md` があるアプリは、`.claude/skills/jimble/SKILL.md` への案内と `./gradlew test jimbleCheck` の手順を追記してください。入口ファイルは `--overwrite` でも上書きしません
+- 控えには、配置した内容と更新先で期待する内容のハッシュを別々に持ちます。更新を保留した skill は、全体の版が揃っても `jimbleCheck` の J502 で継続して知らせます。差分を確認してアプリの決まりを `AGENTS.md` へ移し、必要なら `--overwrite` で揃えます
 
 ### jimbleCheck
 
@@ -8809,24 +8870,41 @@ jimbleRun {
 
 | 規則 | 重さ | 見るもの |
 | --- | --- | --- |
-| J101 | ERROR | `context.request().getString(...)` など（`Request` は `Data` ではない。`bodyAll()` を通す） |
+| J101 | ERROR | `context.request().getString(...)` など（`Request` は `Data` ではない。`bodyAll()` を通す）。`Request` を変数に入れたものも見る |
 | J102 | WARN | `path(...)` のブロックに `before` / `after` があるのに、ルートが1つも無い（フィルタは書いたブロックのルートにしか付かず、何にも効かない。`path("/mcp", () -> before(...))` の形） |
+| J103 | WARN | `after(...)` の中で Cookie（`cookies().put` など）やヘッダ（`setResponseHeader` など）を足している（応答を送ったあとに走るので届かず、例外はログに出るだけ）。`isSent()` を見ているものは出さない |
 | J201 | WARN | 設定の `${ENV}` に `?` が無い（環境変数が無い環境で起動時に落ちる） |
 | J202 | ERROR | `${?ENV}` の行のあとで同じキーを書き直している（環境変数が効かない） |
 | J203 | WARN | `application.conf` や本番のファイルに `cookie.secure = false`（本番も引き継ぎ、Cookie が http でも送られる。`application.local.conf` にだけ書く） |
 | J204 | WARN | `server.trust_proxy = true` なのに `server.trusted_proxies` も `server.client_ip_header` も無い（中継が2段以上だと、全員が手前の中継の IP に見える） |
 | J205 | WARN | `server.tcp_no_delay = false`（分けて書く応答が、同じ接続の 2 回目から 1 回ごとに約 40ms 遅れる。Nagle に頼りたい特別な場合だけ） |
-| J301 | ERROR | `Migration.install()` が `DBUtil.load(...)` のあと（マイグレーションが流れない） |
+| J301 | ERROR | `Migration.install()` が `DBUtil.load(...)` のあと（マイグレーションが流れない）。**呼ばれる順**で見る（同じファイルのメソッドの中も追う） |
 | J302 | ERROR | `BatchRegistry.sync` はあるのに `BatchTables.install` がどこにも無い |
-| J303 | ERROR | `BatchRegistry.sync` が `BatchRegistry.add` より前（全部のバッチが `nothing` になる） |
+| J303 | ERROR | `BatchRegistry.sync` が `BatchRegistry.add` より前（全部のバッチが `nothing` になる）。J301 と同じく、呼ばれる順で見る |
 | J304 | WARN | codegen を使っているのに、MQ の表（`mq_scheduler` など）を `codegen.exclude_tables` に書いていない |
+| J305 | ERROR | `System.exit(result.isExecuted() ? 0 : 1)`（`isExecuted()` は「走ったか」。失敗しても 0 で終わる）。変数越し・`if (result.isExecuted()) { System.exit(0); }` も見る。同じメソッドで `completed` / `error` / `canceled` のどれかを見ていれば出さない |
 | J401 | ERROR | 外側の `before(Auth::guard)` と、`Auth.REALM` のブロックの中の `Remember.restore`（覚えていても毎回 401） |
-| J402 | WARN | `Remember.forgetAll(...)` があって、同じファイルに `Auth.revoke` / `revokeOthers` が無い（ほかの端末のセッションが残る） |
-| J403 | WARN | `Lockout.waitSeconds` で読んでから `Lockout.fail` で数え、`Lockout.attempt` を使っていない（同時に送られると素通りする） |
+| J402 | WARN | `Remember.forgetAll(...)` があって、同じ流れの中で `Auth.revoke` / `revokeOthers` を呼んでいない（ほかの端末のセッションが残る） |
+| J403 | WARN | `Lockout.waitSeconds` で読んでから `Lockout.fail` で数え、同じ流れの中で `Lockout.attempt` を使っていない（同時に送られると素通りする） |
+| J404 | WARN | `RateLimits.store().consume(...)` で置き場を直に数えている（`RateLimits.tryConsume(...)` にする）。**`tryConsume` は置き場が落ちたとき通す**ので、落ちたら断りたい所はそのままが正しく、`ignore` を書く |
 | J501 | WARN | skill が使っている jimble の版のものではない（`jimbleSkills` で揃える） |
-| J601 | WARN | `error(...)` のラムダが `getMessage()` を返していて、500 と比べていない（DB の誤りや内部のパスが相手に届く） |
-| J602 | WARN | リクエストの値（`request().body〜()` か、それを入れた変数）を、許す列を並べずに `apply` / `setRow` / `valueRow` へ渡している |
-| J701 | WARN | トランザクション（`db.begin()` / `db.transaction(...)` / `TransactionException`）を使うファイルの空の `catch`（確定していないのに成功を返す） |
+| J502 | WARN | 管理対象の skill が欠落・編集済み・更新保留、または廃止された旧 skill が残っている（ファイルごとに確認する） |
+| J601 | WARN | `error(...)` のラムダが `getMessage()` を返していて、500 番台かどうかを比べていない（DB の誤りや内部のパスが相手に届く）。ログに書くだけなら出さない |
+| J602 | WARN | リクエストの値（`request().body〜()` か、それを入れた・詰め替えた変数）を、許す列を並べずに SQL ビルダーの `apply` / `setRow` / `valueRow` へ渡している |
+| J701 | WARN | トランザクションの中の SQL の失敗か、`TransactionException` を捨てる空の `catch`（確定していないのに成功を返す）。`IOException` など、SQL の失敗を受けない `catch` は出さない |
+| J702 | ERROR | `try (Tx tx = db.begin())` の中で書いているのに、`commit` / `checkpoint` / `rollback` がどこにも無い（黙って巻き戻る）。読むだけのもの・別の DB への書き込み・`tx` をほかへ渡しているものは出さない |
+| J703 | WARN | `db.begin()` を try-with-resources で受けていない（途中の `return` や例外で閉じないまま残る）。`finally` で閉じるもの・`catch` で巻き戻すもの・返すもの・ほかへ渡すもの・フィールドに持つものは出さない |
+| J704 | WARN | トランザクションの中の外部通信（JDK の `HttpClient`・`URL`、OkHttp、Apache HttpClient、Jakarta Mail、`Mailer`）。巻き戻せず、相手が遅いあいだロックを握る。確定したあとのものと、MQ の `put()` は出さない |
+| J705 | WARN | ループの1件ごとの SELECT（N+1）。**ループの変数が SELECT の引数に流れているときだけ**出す（出さないものは下） |
+| J706 | WARN | 捨てると意味が無い結果を捨てている：実行していない `SQL.update(...)` など、`RateLimits.tryConsume`・`Lockout.attempt`・検査の `errors` |
+| J707 | WARN | `Dsl.exists` / `Dsl.notExists` の副問い合わせに、外の表との結びつきが無い（1件でもあれば外の行が全部当たる）。条件を変数で渡しているもの・別名を付けた表は出さない |
+| J708 | WARN | ビルダーで引いた行を `row.getString("title")` のように列の名前の文字で読んでいる（結果は表の名前で入れ子なので、黙って `null`）。その列が引いている表にあるときだけ出す |
+
+**J705 が出さないもの**：`in(...)` でまとめて読む分割、`offset` やページングで進むもの、DB を順に回すもの、
+`forUpdate` で1件ずつロックするもの、`selectCached`、別のスレッドへ渡した仕事、`while`、ループの中の更新、
+表の名前などを SQL の文に埋めるもの、引いたら必ずループを抜けるもの。
+
+**J702・J704・J705 はテストのソースを見ません**（わざと巻き戻す後始末や、決まった数件を回すことが多いため）。
 
 **1.x の書き方で、2.0 で消えたもの・型や意味が変わったもの**も出します（どれも WARN。書き換え先は [2.0 への移行](./migrate-2)）。
 
@@ -8852,8 +8930,123 @@ jimbleRun {
 J8xx と J9xx は**いつも出します**。`--target=2.0` は 1.5 のころのスクリプトがそのまま動くように受け付けますが、何もしません。
 
 > [!NOTE]
-> Java は構文木にせず、コメントと文字列を除いてから読んでいます。**誤検知は、その行か前の行に
-> `// jimble-check:ignore J101` と書けば出なくなります**（設定ファイルは `# jimble-check:ignore J201`）。
+> **誤検知は、その行か前の行に `// jimble-check:ignore J101` と書けば出なくなります**
+> （設定ファイルは `# jimble-check:ignore J201`）。
+
+#### 読み方と、確かめられなかったこと
+
+3.4.0 から、J1xx・J3xx・J4xx・J6xx・J7xx は Java を**構文木と型**で見ます（JDK 付属のコンパイラを使い、依存は増やしません）。
+アプリの toolchain の JDK で別プロセスを立てるので、Gradle を動かす JDK が古くても Java 25 のソースを読めます。
+
+- **コンパイルが通らなくても動きます。**自分や隣のモジュールのコンパイルも、codegen も待ちません。
+  隣のモジュールの型は、コンパイル済みのものか、無ければソースから取ります
+- **型が分からない所は、名前だけで見ます。**分からなかったことは必ず出します（指摘が 0 件のときも）。
+  これだけではタスクは落ちません
+
+```
+[確かめられなかったこと] 1 件（型の分からない呼び出しは 2 / 310。コンパイルが通るようにするか、生成コードを作ってから流すと減る）
+    src/main/java/demo/PostController.java:41  型の分からない呼び出しが 2 件ある（名前だけで見た）
+```
+
+- 順番や流れを追うのは**同じファイルの中**だけです。**J704 と J705 だけは、同じモジュールの別のクラスも2段まで追い**、
+  呼び出し元の行に `Notice.order → Gateway.post → HttpClient.send` のような経路をつけて出します
+  （インターフェースの先・隣のモジュールの中・コンストラクタの中は追いません）
+- J8xx・J9xx は、コンパイルが通らない 1.x のコードが相手なので、型に頼らず文字の形で見ます
+
+#### アプリの決まりを足す
+
+3.4.0 から、アプリごとの大事な決まりを `build.gradle.kts` に宣言できます。AI への注意書きと違い、守らなければ落ちます。
+
+```kotlin
+jimbleCheck {
+	// tenant_id を持つ表の SELECT・UPDATE・DELETE には、tenant_id の条件が要る
+	requiredColumn("tenant") {
+		column = "tenant_id"
+		excludeTables("plan", "prefecture")   // 表の名前か、生成コードのクラス（パッケージつき）
+		excludePackages("demo.admin")         // 下のパッケージも含む
+	}
+	// 論理削除にも使える
+	requiredColumn("alive") {
+		column = "deleted_at"
+		level = "WARN"                        // 既定は "ERROR"
+	}
+	// 直接呼ばない決まりのメソッド
+	forbiddenCall("mail") {
+		method = "io.jimble.util.mail.Mailer#send"
+		message = "demo.mail.MailService.send を使う（送信の記録が残る）"
+		excludeClasses("demo.mail.MailService")
+		excludePackages("demo.batch.mail")
+	}
+}
+```
+
+付けた名前が番号になります。`[app:tenant ERROR]` と出て、抑止は `// jimble-check:ignore app:tenant` です。
+宣言はモジュールごとです。**無い列・表・クラス・メソッド・パッケージを書くと、エラーで落ちます**（綴りを間違えた規則は何も見つけないため）。
+生成コードがまだ無いときも、列を確かめられないので落ちます。
+
+> [!WARNING]
+> **これだけでテナントの分離は保証されません。**よくある書き忘れを早く見つけるためのものです。
+> 比べている値が正しいテナントのものかは見ません。下の「見ないもの」もあります。
+> テナントをまたいで見えないことのテストと合わせて使ってください。
+
+**`requiredColumn` の判断**（`post` と `comment` の両方が `tenant_id` を持つとき）
+
+| 書き方 | 判断 |
+| --- | --- |
+| `Post.tenant_id.eq(t)` と `Comment.tenant_id.eq(t)` | 通る |
+| `Post.tenant_id.eq(t)` と `Comment.tenant_id.eq(Post.tenant_id)` | 通る（条件のある表と、同じ列で結んでいる） |
+| `Post.tenant_id.eq(t)` だけで、`Comment.post_id.eq(Post.id)` で結合 | `comment` を指摘 |
+| `Comment.tenant_id.eq(Post.tenant_id)` だけ | 両方を指摘（どのテナントか決まっていない） |
+| `LEFT JOIN` の `on` に、元の表の条件 | 元の表を指摘（`on` では元の表の行は減らない） |
+| `Post.tenant_id.eq(t).or(...)` | 指摘（絞れていない）。`Dsl.anyOf(a, b).and(Post.tenant_id.eq(t))` は通る |
+
+副問い合わせと `EXISTS` の中の表も、同じように1つずつ見ます。
+変数に入れたビルダーは、**実行した所ごとに、そこまでに付いた条件**で判断します（条件を足す前に実行していれば指摘）。
+値との比較なら種類は問いません。`deleted_at` は `is_null()` でも `is_not_null()`（ごみ箱の画面）でも通り、`tenant_id.not(x)` も通ります。
+
+**確かめられないもの**は、違反と分けて出します。これだけでは落ちません。
+
+```
+[app:tenant 確かめられない] 1 件（条件を同じ文に直接書くと確かめられる。目で確かめたものは // jimble-check:ignore app:tenant で消せる）
+    src/main/java/demo/PostRepository.java:24  Post に tenant_id の条件があるか分からない（条件を変数やメソッドで組み立てていて、中が見えない）
+```
+
+- 1度だけ値を入れて書き換えていない変数と、同じモジュールの `return 条件;` だけのメソッドは、中まで追います
+- リストに足していく条件・引数で受けた条件・`where(Data)`・`apply(Data)`・分岐の中だけの条件・子のクラスが上書きしているメソッド・`eq` のほかで列と比べた条件・組み立て途中のビルダーを返すメソッドは、確かめられません
+- **必須の列の条件を同じ文に直接書けば、ほかに見えない条件があっても通ります。**そう書くのがいちばん確実です
+
+**見ないもの**
+
+- **文字列で書いた SQL**（`db.selectList("SELECT ...")`・`new FreeSQL(...)`・`SQL.sub` の外から文字で指した列）
+- `INSERT`（`INSERT` に渡す `SELECT` は見る）
+- テストのソース（`forbiddenCall` も）
+
+`forbiddenCall` は、引数の違う同じ名前のメソッドと、メソッド参照（`Mailer::send`）も見ます。
+そのクラス自身の中と、リフレクションでの呼び出しは見ません。
+
+#### 機械で読む（JSON）
+
+同じ内容を `build/reports/jimble/jimbleCheck.json` に毎回書きます（`ERROR` で落ちるときも）。
+
+```json
+{
+  "format": 1,
+  "project": ":app",
+  "jimble": "3.4.0",
+  "summary": { "error": 1, "warn": 0, "files": 42, "calls": 310, "unresolvedCalls": 2 },
+  "findings": [
+    { "rule": "J301", "level": "ERROR", "file": "src/main/java/demo/Boot.java", "line": 12, "message": "…", "fix": "…", "url": "https://jimble.io/ja/codegen.md" }
+  ],
+  "unverified": [
+    { "rule": "", "file": "src/main/java/demo/PostController.java", "line": 41, "calls": 2, "reason": "…" }
+  ],
+  "declarationErrors": []
+}
+```
+
+`file` はプロジェクトからの相対パスです。ファイルや行に依らないものは `""` と `0` になります。
+`unverified` の `rule` は、アプリの規則で確かめられなかったときだけ `app:tenant` のように入ります。`declarationErrors` は宣言の間違いです。
+`format` は、項目を消すか意味を変えるときに上げます（足すだけなら上げません）。
 
 
 
@@ -9022,96 +9215,158 @@ jimbleRun {
 
 # テスト
 
-jimble に**テスト専用のモジュールやアノテーションはありません。**
-JUnit 5 と `java.net.http.HttpClient` だけで書きます。
+**テストの部品 `jimble-test` を使います**（3.4.0 から）。
+本物のサーバーを空いたポートで立てて叩くので、ルーティング・フィルタ・エラー処理・
+Content-Type まで通しで確かめられます。注釈はありません。JUnit にも依存していません。
 
-道具はこれだけです。
+> [!NOTE]
+> **3.3.0 までの版に `jimble-test` はありません。**`jimble-web` と同じ版を指定してください。
+> main を試す場合は本体をローカルへ publish し、`gradle/libs.versions.toml` の版を
+> `jimble-web` と `jimble-test` の両方に指定してください（[CLI](./cli#手元でビルドした-jimble-を使うとき)）。
+
+```kotlin
+dependencies {
+	testImplementation("io.jimble:jimble-test:3.4.0")   // jimble-web と同じ版
+
+	testImplementation(platform("org.junit:junit-bom:6.1.3"))
+	testImplementation("org.junit.jupiter:junit-jupiter")
+	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.withType<Test>().configureEach {
+	useJUnitPlatform()
+}
+```
+
+> [!TRAP]
+> **必ず `testImplementation` に書いてください。`implementation` にしないこと。**
+> パスワード無しでログイン済みにする部品が入っています。
+> jimble のほかのモジュールは、このモジュールに依存していません。
 
 | やること | 使うもの |
 | --- | --- |
-| サーバーを立てる | `JimbleServer.start(app, 0)`（**ポート 0 で空いているところ**） |
-| 止める | `server.stop()` |
-| HTTP を投げる | JDK の `HttpClient` |
-| 設定を差し替える | `Conf.replace(config)` / `Conf.reload()` |
-| DB を使う | `DBUtil.load(...)` / `Migration.install()` / `DBUtil.stop()` |
+| サーバーを立てる・止める | `TestServer.start(app)` / `close()` |
+| 叩く | `server.client()` → `get` / `postForm` / `postJson` / `send` |
+| CSRF のトークンを読む | `client.csrfFrom("/画面")` |
+| ログイン済みで始める | `client.loginAs(principal)` / `loginAs(principal, 種別)` |
+| SQL の本数を確かめる | `SqlCount.atMost(3, () -> ...)` |
+| 表を空にする | `TestDb.named("app_test", db).truncate("post")` |
+| 設定を差し替える | `TestConf.with("...")` |
+
+`io.jimble.test` は **preview** です。使われ方を見て形を直すので、
+[互換の約束](./versioning)の対象外です。
 
 ## 立てて、叩く
 
-**これが基本形です。** 実際に Helidon が起動するので、
-ルーティング・フィルタ・エラー処理・Content-Type まで通しで確かめられます。
-
 ```java
+@AutoClose                        // テストのクラスが終わると止まる（JUnit 5.11 以降）
+static TestServer server;
+
 @BeforeAll
-static void startServer () {
-
-	server = JimbleServer.start(new SampleApp(), 0);
-	client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-
+static void start () {
+	server = TestServer.start(new App());
 }
 
-@AfterAll
-static void stopServer () {
+@Test
+void hello () {
 
-	if (server != null) {
-		server.stop();
-	}
+	TestResponse res = server.client().get("/hello");
 
-}
-
-/**
- * リクエストを送る
- */
-private static HttpResponse<String> request (String method, String path) throws Exception {
-
-	HttpRequest request = HttpRequest.newBuilder()
-		.uri(URI.create("http://127.0.0.1:" + server.port() + path))
-		.method(method, HttpRequest.BodyPublishers.noBody())
-		.timeout(Duration.ofSeconds(10))
-		.build();
-
-	return client.send(request, HttpResponse.BodyHandlers.ofString());
+	assertEquals(200, res.status(), res::toString);   // 落ちたら、返ってきた本文が見える
+	assertEquals("hello", res.body());
 
 }
 ```
 
-ポートを `0` にするのが要点です。固定にすると、
-**他のテストと同時に走ったときだけ落ちます。**
+- **リダイレクトは追いません。**302 と `res.location()` をそのまま見られます
+- **`server.client()` は、呼ぶたびに別のブラウザです。**2人ぶんの操作はクライアントを2つ作ります
+- `cookie.secure = true` のままでも Cookie を持ち回ります
+- `PUT`・`DELETE` などは `client.send("DELETE", "/posts/1")`、
+  `client.send("PUT", "/posts/1", "application/json", "{...}")`
+- `Authorization` などは `client.header("Authorization", "Bearer ...")`（それからのリクエスト全部に付きます）
+
+> [!NOTE]
+> **同時に立てられるのは1つです。**前のものが閉じていなければ、
+> `TestServer.start` が「前の TestServer が閉じていません」と例外にし、立てた場所を原因に付けます。
+> 止め忘れが、あとのテストの不思議な失敗にならないようにするためです。
+> 環境が本番（`production`）のときも断ります。
+
+## フォームと CSRF
+
+```java
+TestClient client = server.client();     // 呼ぶたびに別のブラウザ（Cookie を共有しない）
+
+client.csrfFrom("/requests/new");        // 画面を開き、hidden の csrf_token を読む
+
+TestResponse res = client.postForm("/requests", "kind", "travel", "items[0][name]", "新幹線");
+
+assertEquals(201, res.status(), res::toString);
+assertEquals("travel", res.json().getString("kind"));
+```
+
+**トークンは自動では付きません。**`csrfFrom` を呼ぶまでは、CSRF のあるアプリの POST は 403 です。
+自動にすると、画面に hidden を書き忘れたことをテストが隠してしまうためです。
+読むのは `<input name="csrf_token">` か `<meta name="csrf-token">` で、
+送るのは `X-CSRF-Token` ヘッダです。JSON などで配るアプリは `client.csrfToken(値)` で渡します。
+
+## ログイン済みで始める
+
+```java
+TestClient member = server.client().loginAs(Principal.of(1, "申請 太郎", "member"));
+
+assertEquals("申請 太郎", member.get("/me").body());
+assertEquals(403, member.get("/approvals").status());      // 役割が足りない
+
+// ログインの種別（Auth.REALM）があるなら2つ目に渡す
+TestClient operator = server.client().loginAs(Principal.of(9, "運用", ""), "operator");
+
+assertEquals(200, operator.get("/admin").status());
+```
+
+ログインの画面を通らず、テストの側で `Auth.login` を呼んで本物のセッションを作ります。
+**本体に「テスト用の入口」はありません。**役割・種別・ログアウト・締め出しは本番と同じに効きます。
+
+- **パスワードも、その ID の人が居るかも見ません。**表の行が要る画面なら、先に行を入れます
+- 「いまパスワードを入れた人」として入るので、`Auth.FULL_AUTH` のルートも通ります
+- `session.store = none` だと例外です（黙って未ログインにはしません）。テストの設定で `db` / `redis` / `cookie` にします
+- **ログインそのもののテストには使わないでください。**ログインの画面へ `postForm` します
+- CSRF のトークンは忘れるので、`csrfFrom` は `loginAs` のあとに呼びます
+
+## SQL の本数を確かめる（N+1）
 
 ```java
 @Test
-void hello () throws Exception {
-	assertEquals("hello", request("GET", "/hello").body());
+@DisplayName("1ページの件数を増やしても SQL の本数は増えない（N+1 になっていない）")
+void listDoesNotRunQueriesPerRow () {
+
+	// 一覧と総件数の2本
+	TestResponse response = SqlCount.atMost(2, () -> client.get("/requests?per=60"));
+
+	assertEquals(SEEDED, response.json().getDataList("items").size());
+
 }
 ```
 
-> [!TIP]
-> `HttpClient` に `CookieManager` を持たせると、セッション・CSRF・Flash まで通ります。
-> リダイレクトを検証したいときは `followRedirects(HttpClient.Redirect.NEVER)` にしてください
-> （既定では追ってしまい、302 を見られません）。
+上限を超えると、流れた SQL を多い順に出して落ちます。
 
-## HTTP を通さずにルータだけ叩く
-
-サーバーを立てずに `Dispatcher` を直接呼ぶこともできます。速いぶん、
-Helidon 側の挙動（ストリーム送信や圧縮）は確かめられません。
-
-```java
-private Fakes.FakeResponseSink dispatch (JimbleApp app, String method, String rawPath) {
-
-	Dispatcher dispatcher = new Dispatcher(app);
-	Fakes.FakeRequestSource source = new Fakes.FakeRequestSource(method, rawPath);
-	Fakes.FakeResponseSink sink = new Fakes.FakeResponseSink();
-
-	try (WebContext context = new WebContext(source, sink)) {
-		dispatcher.dispatch(context);
-		return sink;
-	}
+```
+SQL が 21 本流れました（上限 2 本）
+  20 回: SELECT * FROM staff WHERE id = ?
+  1 回: SELECT * FROM request ORDER BY id DESC LIMIT 20
 ```
 
+**行が何件もある状態で数えてください。**1件しか無いと、N+1 でも本数が増えません。
+本数を比べたいとき・決まった表だけ数えたいときは、
+`SqlCount.capture(() -> ...)` が流れた SQL の一覧を返します。
+
 > [!WARN]
-> `Fakes`（上のコードの `FakeRequestSource` / `FakeResponseSink`）は
-> **jimble のテストの中にあるもので、公開していません。**
-> アプリから同じことをするなら `RequestSource` / `ResponseSink` を自分で実装します。
-> 手間に見合うことは少ないので、**まずは上の「立てて、叩く」を使ってください。**
+> - **数えるのはプロセス全体です。**並べて走らせたテストやスケジューラの SQL も混ざります
+> - DB セッションや締め出しの確認で jimble が流す SQL も入ります。
+>   **初めて使うときは、jimble の表を作る SQL も混ざる**ので、先に1回叩いてから数えます
+> - 失敗した SQL と `COMMIT` は数えません。一括実行は、まとめて送る1回が1本です
+> - バインドした値は出ません（`?` のまま）。**SQL の文字列に直に書いた値は、そのまま出ます**
+> - トレースの口を借りるので、`Tracing.use(...)` をしたままだと例外になります。
+>   テストでは `Tracing.off()` にしてください
 
 ## DB を使うテスト
 
@@ -9172,20 +9427,21 @@ static void startServer () {
 
 	Conf.reload();
 
-	/*
-	 * <b>本番の入口と同じものを呼ぶ。</b>
-	 * ここでテストだけの用意を書くと、入口が変わったときに<b>テストだけ通る</b>。
-	 */
+	// 本番の入口と同じものを呼ぶ（Migration.install と DBUtil.load が入っている）
 	Bootstrap.load();
 
-	// ポート 0 で空いているところを使う。他のテストと衝突しない
-	server = JimbleServer.start(new BlogApp(), 0);
+	server = TestServer.start(new FormsApp());
 
-	client = HttpClient.newBuilder()
-		.connectTimeout(Duration.ofSeconds(5))
-		.cookieHandler(new CookieManager())
-		.followRedirects(HttpClient.Redirect.NEVER)
-		.build();
+}
+
+@AfterAll
+static void stopServer () {
+
+	if (server != null) {
+		server.close();
+	}
+
+	DBUtil.stop();
 
 }
 ```
@@ -9195,10 +9451,26 @@ static void startServer () {
 1. **`Conf.reload()`** — 環境（`jimble.env`）は最初に読まれた時点で決まっているので、読み直す
 2. `Migration.install()` — テーブルを作る
 3. `DBUtil.load(...)` — 接続する
-4. `JimbleServer.start(app, 0)`
+4. `TestServer.start(app)`
 
-後始末は `@AfterAll` の `DBUtil.stop()`、
-各テストの前に `TRUNCATE TABLE ...` です。
+**サーバーを閉じてから `DBUtil.stop()` です。**
+`@AutoClose` は `@AfterAll` のあとに閉じるので、DB を使うテストでは `@AfterAll` に2つ並べます。
+
+### 表を空にする
+
+```java
+@BeforeEach
+void clean () {
+	TestDb.named("app_test", AppDb.db()).truncate("post_comment", "post");
+}
+```
+
+**DB の名前は必ず書きます。**接続先に聞いた名前と1文字でも違えば、消さずに例外にします。
+環境が `production` / `staging` のときも断ります。連番も最初に戻します。
+
+- PostgreSQL は1文で空にするので、渡した表どうしの外部キーは気にしなくてかまいません
+- MySQL は、外部キーで参照されている表の `TRUNCATE` を断ります。その表は `DELETE` してください
+- 渡していない表まで空にすること（`CASCADE`）はしません
 
 > [!TRAP]
 > **テストごとに自動でロールバックする仕組みはありません。**
@@ -9214,16 +9486,48 @@ static void startServer () {
 ## 設定を差し替える
 
 ```java
-// 既存の設定に重ねる（ふつうはこちら）
-Conf.replace(ConfigFactory
-	.parseString("upload.max_file_size = 10")
-	.withFallback(Conf.conf().config()));
+try (TestConf _ = TestConf.with("upload.max_file_size = 10")) {
+	assertEquals(10, Conf.conf().getInt("upload.max_file_size"));
+}
+// 抜けたら戻っている（例外で抜けても）
 ```
 
-> [!TRAP]
-> `Conf.replace` は**グローバルで、元に戻す口がありません。**
-> 差し替えたテストは `@AfterEach` で `Conf.reload()` してください。
-> 忘れると、**あとから走ったテストだけが落ちます**（しかも実行順しだいで変わります）。
+いまの設定に重ね、抜けると戻します。入れ子にもできます。
+閉じる順を間違えたときと、途中で `Conf.reload()` したときは、閉じるところで例外になります。
+
+> [!WARN]
+> **プロセス全体に効きます。**並べて走らせたテストにも見えます。
+> ポート・接続プール・セッションの置き場のように**起動のときに1度だけ読む設定**は、
+> 立てたあとに差し替えても変わりません。
+
+`Conf.replace(config)` を直に使うと、元に戻す口がありません。使うなら `@AfterEach` で `Conf.reload()` します。
+
+## 部品を使わずに書く
+
+`JimbleServer.start(app, 0)`（**ポート 0 で空いているところ**）と JDK の `HttpClient` でも書けます。
+同時に2つ立てる・`multipart` を送る・WebSocket を繋ぐときは、こちらを使います。
+
+サーバーを立てずに `Dispatcher` を直接呼ぶこともできます。速いぶん、
+Helidon 側の挙動（ストリーム送信や圧縮）は確かめられません。
+
+```java
+private Fakes.FakeResponseSink dispatch (JimbleApp app, String method, String rawPath) {
+
+	Dispatcher dispatcher = new Dispatcher(app);
+	Fakes.FakeRequestSource source = new Fakes.FakeRequestSource(method, rawPath);
+	Fakes.FakeResponseSink sink = new Fakes.FakeResponseSink();
+
+	try (WebContext context = new WebContext(source, sink)) {
+		dispatcher.dispatch(context);
+		return sink;
+	}
+```
+
+> [!WARN]
+> `Fakes`（上のコードの `FakeRequestSource` / `FakeResponseSink`）は
+> **jimble のテストの中にあるもので、公開していません**（`jimble-test` にも入っていません）。
+> アプリから同じことをするなら `RequestSource` / `ResponseSink` を自分で実装します。
+> 手間に見合うことは少ないので、**まずは「立てて、叩く」を使ってください。**
 
 ## jimble 自身のテストを動かす
 
@@ -9261,10 +9565,6 @@ JIMBLE_TEST_PG_PASSWORD=jimble \
 > この環境変数を立てると<b>サンプルのマイグレーションが `jimble_test` に流れ込み</b>、
 > 履歴が混ざって<b>jimble 本体のマイグレーションテストが落ちて</b>いました。
 > 落ち方が「フレームワークの不具合」に見えるのが厄介なところでした。
-
-> [!NOTE]
-> `jimble new` が作る雛形には、まだテストの足場（JUnit の依存と `dbTest`）が入っていません。
-> 上のとおり手で足してください。
 
 
 
@@ -9629,6 +9929,7 @@ mail {
 
 sql {
 	select_alias = false   # SELECT 句の列に AS `表__列` を付けるか。3.0.0 から既定は付けない（true で 2.x と同じ SQL）
+	value_check  = "error" # 列の型と合わない値の扱い（3.4.0）。error は例外、warn はログだけ（上げた直後の逃げ道。4.0 でなくなる）
 }
 
 sql_cache {
@@ -10035,6 +10336,10 @@ server { host = "127.0.0.1" }
 | 何もしない接続 | `server.idle_timeout`（60秒） | 閉じる |
 
 `server.max_request_size` は、JSON・フォーム・文字列のようにメモリに読み込む本文の上限にもなります（HTTP サーバーの Helidon の `max-buffered-entity-size` に同じ値を渡しています。3.0.4 から）。
+
+本文が上限を超えたときは、413 を返したあと、**相手が送っている残りを読み捨ててから接続を閉じます**（3.4.0 から）。
+読み残したまま閉じると接続がリセットされ、本文を送り終えてから応答を読むクライアントに 413 が届かないためです。
+待つのは、相手が閉じるか、2 秒のあいだ何も届かないか、全部で 30 秒が過ぎるまでです。それより長く送り続ける相手には、413 が届かないことがあります。
 
 アップロードにはこれとは別の上限があります（[ファイルアップロード](./upload)）。
 
@@ -11836,7 +12141,7 @@ jimble 側で用意しているものは、それぞれのページにありま�
 
 # 版と互換性
 
-## いまは 1.0 です
+## 1.0 以降の互換性方針
 
 **公開 API を壊す前に、非推奨期間を1マイナー以上置きます。**
 [Semantic Versioning](https://semver.org/lang/ja/) のとおりに扱います。
@@ -11869,7 +12174,7 @@ jimble 側で用意しているものは、それぞれのページにありま�
 | --- | --- |
 | **公開 API** | アプリを書くときに触るもの。`io.jimble.db`、`io.jimble.web.server`、`io.jimble.util.data` など |
 | **内部実装** | 入口クラスの内側でしかないもの。`io.jimble.db.internal.sql.query.*`（`SQL` の内側）、`io.jimble.util.internal.json.encoder`（`Dson` の内側）など |
-| **preview** | **外部の仕様に追随するので、下の約束の対象外**。いまは `io.jimble.mcp.*` だけです |
+| **preview** | **下の約束の対象外**。外部の仕様に追随するもの（`io.jimble.mcp.*`）と、形を決めている途中のもの（`io.jimble.test`）です |
 
 全部の一覧は
 [`docs/api-packages.txt`](https://github.com/hidemikimura/jimble/blob/main/docs/api-packages.txt)
@@ -11914,6 +12219,10 @@ jimble は**対応する版を明記して1つだけ実装する**という方�
 `io.jimble.mcp.*` を使っているなら、**版を上げるときは
 [CHANGELOG](https://github.com/hidemikimura/jimble/blob/main/CHANGELOG.md) を読んでください**。
 壊れるときは、必ずそこに書きます。
+
+**`io.jimble.test`（[テストの部品](./testing)）も対象外です。**
+こちらの理由は違い、**使われ方を見て形を直している途中**だからです。固まったら公開 API に移します。
+テストのコードにしか出てこないので、壊れても本番のコードは変わりません。変えたときは CHANGELOG に書きます。
 
 ## シグネチャは同じなのに、結果が変わるとき
 

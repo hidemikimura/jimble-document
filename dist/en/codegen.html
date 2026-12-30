@@ -660,7 +660,7 @@ logged at generation time. To line them up, write <code>codegen_name = &quot;blo
 <td><code>long</code></td>
 </tr>
 <tr>
-<td><code>tinyint</code> / <code>bool</code></td>
+<td><code>tinyint</code> (same for <code>bool</code>)</td>
 <td><strong><code>boolean</code></strong></td>
 </tr>
 <tr>
@@ -684,12 +684,12 @@ logged at generation time. To line them up, write <code>codegen_name = &quot;blo
 <td><code>Data</code></td>
 </tr>
 <tr>
-<td>Everything else (<code>blob</code> / <code>enum</code> and so on)</td>
+<td>Everything else (<code>blob</code> / <code>enum</code> / <code>time</code> / <code>year</code> / <code>point</code> and so on)</td>
 <td><code>String</code></td>
 </tr>
 </tbody>
 </table>
-<p>On PostgreSQL these are treated the same way.</p>
+<p>On PostgreSQL it goes like this.</p>
 <table>
 <thead>
 <tr>
@@ -699,11 +699,11 @@ logged at generation time. To line them up, write <code>codegen_name = &quot;blo
 </thead>
 <tbody>
 <tr>
-<td><code>bigserial</code></td>
+<td><code>bigint</code> / <code>bigserial</code></td>
 <td><code>long</code></td>
 </tr>
 <tr>
-<td><code>serial</code> / <code>smallserial</code></td>
+<td><code>integer</code> / <code>smallint</code> / <code>serial</code> / <code>smallserial</code></td>
 <td><code>int</code></td>
 </tr>
 <tr>
@@ -715,11 +715,34 @@ logged at generation time. To line them up, write <code>codegen_name = &quot;blo
 <td><code>boolean</code></td>
 </tr>
 <tr>
-<td><code>jsonb</code></td>
+<td><code>date</code> / <code>timestamp</code> / <code>timestamp with time zone</code></td>
+<td><code>java.util.Date</code></td>
+</tr>
+<tr>
+<td><code>json</code> / <code>jsonb</code></td>
 <td><code>Data</code></td>
+</tr>
+<tr>
+<td>Domains (<code>CREATE DOMAIN</code>)</td>
+<td><strong>Same as the underlying type</strong> (<code>CREATE DOMAIN user_id AS bigint</code> gives <code>long</code>)</td>
+</tr>
+<tr>
+<td>Everything else (<code>text</code> / <code>uuid</code> / <code>time</code> / <code>interval</code> / <code>point</code> / ranges / arrays / your own <code>enum</code> and so on)</td>
+<td><code>String</code></td>
 </tr>
 </tbody>
 </table>
+<p>Width and decorations such as <code>unsigned</code> are ignored (<code>bigint(20) unsigned</code> is the same as <code>bigint</code>).</p>
+<div class="callout callout-note"><p class="callout-title">Note</p>
+<p><strong>Up to 3.3.0, the type was decided by whether its name contained <code>int</code> or <code>date</code>.</strong>
+So <code>interval</code>, <code>point</code>, <code>int4range</code>, <code>integer[]</code>, and custom types such as <code>fingerprint</code> became <code>int</code>, <code>daterange</code> became <code>Date</code>,
+and the generated accessors threw when you read them. Domains whose names contained no such word were <code>String</code>, whatever the underlying type.</p>
+</div>
+<div class="callout callout-trap"><p class="callout-title">Trap</p>
+<p><strong>On PostgreSQL, you cannot write a plain string into an <code>interval</code>, <code>point</code>, range, array or custom <code>enum</code> column.</strong>
+Reading works as a <code>String</code> (<code>1 days</code>, <code>[1,5)</code>, <code>{1,2}</code> and so on), but writing fails with a type mismatch error from the DB.
+To write through the accessor, add <code>stringtype=unspecified</code> to the connection URL (a PostgreSQL driver setting that lets the DB decide the type of strings. It applies to every string on that connection).</p>
+</div>
 <div class="callout callout-trap"><p class="callout-title">Trap</p>
 <p><strong><code>tinyint</code> is <code>boolean</code> no matter what width you gave it.</strong> If you are storing
 something other than 0/1 in a <code>tinyint(4)</code>, make it a <code>smallint</code>.

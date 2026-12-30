@@ -354,6 +354,9 @@ The port it actually took comes back from <code>server.port()</code>.</p>
 </tbody>
 </table>
 <p><code>server.max_request_size</code> is also the limit on bodies read into memory, such as JSON, forms and text (the same value is passed to the HTTP server Helidon as <code>max-buffered-entity-size</code>; since 3.0.4).</p>
+<p>When a body exceeds the limit, the server returns 413 and then <strong>reads and discards what the client is still sending before closing the connection</strong> (since 3.4.0).
+Closing with unread data resets the connection, and a client that reads the response only after sending the whole body would never see the 413.
+The server waits until the client closes, nothing arrives for 2 seconds, or 30 seconds pass in total. A client that keeps sending longer than that may not receive the 413.</p>
 <p>Uploads have a separate limit of their own (<a href="./upload">File upload</a>).</p>
 <div class="callout callout-warn"><p class="callout-title">Careful</p>
 <p><strong><code>upload.max_total_size</code> larger than <code>server.max_request_size</code> fails at startup</strong>

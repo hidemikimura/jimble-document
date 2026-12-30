@@ -50,7 +50,7 @@
 - [The jimble command](https://jimble.io/en/cli.md): Installing it, and new / migrate / codegen
 - [Gradle plugins](https://jimble.io/en/gradle.md): Tasks and settings for io.jimble.db / jte / run
 - [Hot reload](https://jimble.io/en/hot-reload.md): ./gradlew jimbleRun. Make a change and the next request picks it up
-- [Testing](https://jimble.io/en/testing.md): Start a real server and hit it. Keep the DB tests separate
+- [Testing](https://jimble.io/en/testing.md): Start a real server and hit it. Helpers for logged-in sessions, CSRF, SQL counts and DB cleanup
 - [Configuration](https://jimble.io/en/config.md): application.conf. Per-environment overrides, and how to pass secrets
 - [Server configuration](https://jimble.io/en/server.md): Port, listen address, limits, proxies, compression
 - [Logging](https://jimble.io/en/log.md): How to use Log, access logs, execution IDs, metrics, tracing, configuring logback

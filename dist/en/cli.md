@@ -44,7 +44,7 @@ export PATH="$PWD/jimble-cli/build/install/jimble/bin:$PATH"
 
 ```bash
 $ jimble version
-jimble 3.3.1-SNAPSHOT
+jimble 3.4.1-SNAPSHOT
 ```
 
 If you would rather not type that every time, add the `export` above to your
@@ -68,7 +68,7 @@ ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
 ### Using a jimble you built yourself
 
 The `build.gradle.kts` that `jimble new` writes points at **the version the CLI
-was built from**. If that version is not published (`3.3.1-SNAPSHOT`, say),
+was built from**. If that version is not published (`3.4.1-SNAPSHOT`, say),
 **publish it locally first**.
 
 ```bash
@@ -95,19 +95,22 @@ my-blog/
 	.gitignore
 	README.md
 	src/main/java/myblog/App.java
+	src/test/java/myblog/AppTest.java
 	src/main/jte/myblog/index.jte
 	conf/application.conf
 	conf/logback.xml
 	conf/migration/my_blog/001_create_note.sql.example
 	AGENTS.md
 	CLAUDE.md
+	.agents/skills/jimble-guide/SKILL.md   (Codex entry; points to the common skills)
 	.claude/skills/jimble/SKILL.md          (the entry point; points to the others)
 	.claude/skills/jimble-*/SKILL.md        (one per area: web, DB, batch, MQ, config, ...)
 	.claude/jimble-skills.properties
 ```
 
 **It also places guidance for AI assistants** (`AGENTS.md`, a `CLAUDE.md` that only loads it, and the skills under
-`.claude/skills/`). `.claude/jimble-skills.properties` records what was placed, so that after you upgrade jimble,
+`.claude/skills/`). Codex uses `.agents/skills/jimble-guide/SKILL.md` to find the same skills.
+`.claude/jimble-skills.properties` records what was placed, so that after you upgrade jimble,
 `./gradlew jimbleSkills` only replaces the skills nobody edited ([Gradle plugins](./gradle)).
 
 **It does not create empty directories.** Create them when you need them.

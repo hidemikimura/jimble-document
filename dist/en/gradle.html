@@ -253,9 +253,9 @@
 </table>
 <pre class="code"><code class="lang-kotlin"><span class="h-k">plugins</span> {
 	application
-	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.3.0"</span>
-	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.3.0"</span>
-	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.3.0"</span>
+	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.4.0"</span>
+	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.4.0"</span>
+	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.4.0"</span>
 }
 </code></pre>
 <p><strong>They are on neither the Plugin Portal nor Maven Central.</strong> They come from jimble's own
@@ -293,9 +293,9 @@ rootProject.name = <span class="h-s">"memo"</span>
 <pre class="code"><code class="lang-kotlin"><span class="h-c">// build.gradle.kts</span>
 <span class="h-k">plugins</span> {
 	application
-	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.3.0"</span>   <span class="h-c">// if you use src/main/jte</span>
-	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.3.0"</span>   <span class="h-c">// if you want hot reload</span>
-	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.3.0"</span>   <span class="h-c">// if you use a database</span>
+	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.4.0"</span>   <span class="h-c">// if you use src/main/jte</span>
+	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.4.0"</span>   <span class="h-c">// if you want hot reload</span>
+	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.4.0"</span>   <span class="h-c">// if you use a database</span>
 }
 
 repositories {
@@ -311,7 +311,7 @@ java {
 }
 
 <span class="h-k">dependencies</span> {
-	implementation(<span class="h-s">"io.jimble:jimble-web:3.3.0"</span>)
+	implementation(<span class="h-s">"io.jimble:jimble-web:3.4.0"</span>)
 
 	testImplementation(platform(<span class="h-s">"org.junit:junit-bom:5.11.4"</span>))
 	testImplementation(<span class="h-s">"org.junit.jupiter:junit-jupiter"</span>)
@@ -342,7 +342,7 @@ jimbleRun {
 <div class="callout callout-trap"><p class="callout-title">Trap</p>
 <p><strong>The toolchain block is required.</strong> Without it you stop at dependency resolution.</p>
 <pre class="code"><code class="lang-text">Dependency resolution is looking for a library compatible with JVM runtime version 21,
-but 'io.jimble:jimble-web:3.3.0' is only compatible with JVM runtime version 25 or newer
+but 'io.jimble:jimble-web:3.4.0' is only compatible with JVM runtime version 25 or newer
 </code></pre>
 </div>
 <h2 id="which-artifact-to-depend-on">Which artifact to depend on<a class="anchor" href="#which-artifact-to-depend-on">#</a></h2>
@@ -396,6 +396,11 @@ but 'io.jimble:jimble-web:3.3.0' is only compatible with JVM runtime version 25 
 <td><code>io.jimble:jimble-converter</code></td>
 <td>Type conversion alone (between Maps, Beans, records, date-times; when you use nothing else from jimble)</td>
 <td>nothing</td>
+</tr>
+<tr>
+<td><code>io.jimble:jimble-test</code></td>
+<td>The test kit (server, client, logged-in sessions, SQL counting). <strong>Put it in <code>testImplementation</code></strong> (<a href="./testing">Testing</a>)</td>
+<td><code>jimble-web</code></td>
 </tr>
 <tr>
 <td><code>io.jimble:jimble-otel</code></td>
@@ -686,6 +691,9 @@ Skills that are not in the record (your application's own) are never looked at</
 <li><strong>Put your application's own rules in <code>AGENTS.md</code>, not in the skills.</strong> An edited skill can no longer be brought up to date</li>
 <li>Commit <code>.claude/skills/</code> and <code>.claude/jimble-skills.properties</code> afterwards</li>
 <li><code>AGENTS.md</code> / <code>CLAUDE.md</code> are <strong>placed only if missing, never touched otherwise</strong> (<code>CLAUDE.md</code> just says <code>@AGENTS.md</code>)</li>
+<li>The Codex entry, <code>.agents/skills/jimble-guide/SKILL.md</code>, is also placed if missing. It points to the common <code>.claude/skills/</code> rather than duplicating their rules. Commit this entry too</li>
+<li>If the application already has an <code>AGENTS.md</code>, add a link to <code>.claude/skills/jimble/SKILL.md</code> and the verification command <code>./gradlew test jimbleCheck</code>. Existing entry files are preserved even with <code>--overwrite</code></li>
+<li>The record stores the installed hash separately from the hash expected by the update. <code>jimbleCheck</code> reports retained, missing and retired skills as J502 even when the recorded version is current. Review the changes, move application rules to <code>AGENTS.md</code>, and use <code>--overwrite</code> if appropriate</li>
 </ul>
 <h3 id="jimblecheck">jimbleCheck<a class="anchor" href="#jimblecheck">#</a></h3>
 <p>It only looks for things that <strong>go wrong silently at run time</strong> (anything that fails at startup and tells you
@@ -702,12 +710,17 @@ how to fix it is left out). Any <code>ERROR</code> fails the task; <code>WARN</c
 <tr>
 <td>J101</td>
 <td>ERROR</td>
-<td><code>context.request().getString(...)</code> and friends (<code>Request</code> is not a <code>Data</code>; go through <code>bodyAll()</code>)</td>
+<td><code>context.request().getString(...)</code> and friends (<code>Request</code> is not a <code>Data</code>; go through <code>bodyAll()</code>). Also found when the <code>Request</code> is held in a variable</td>
 </tr>
 <tr>
 <td>J102</td>
 <td>WARN</td>
 <td>A <code>path(...)</code> block with <code>before</code> / <code>after</code> but no route at all (a filter only attaches to routes in its own block, so it guards nothing; the <code>path(&quot;/mcp&quot;, () -&gt; before(...))</code> shape)</td>
+</tr>
+<tr>
+<td>J103</td>
+<td>WARN</td>
+<td>Adding a cookie (<code>cookies().put</code> …) or a header (<code>setResponseHeader</code> …) inside <code>after(...)</code> (it runs after the response has been sent, so nothing arrives and the exception is only logged). Not reported when <code>isSent()</code> is checked</td>
 </tr>
 <tr>
 <td>J201</td>
@@ -737,7 +750,7 @@ how to fix it is left out). Any <code>ERROR</code> fails the task; <code>WARN</c
 <tr>
 <td>J301</td>
 <td>ERROR</td>
-<td><code>Migration.install()</code> after <code>DBUtil.load(...)</code> (migrations never run)</td>
+<td><code>Migration.install()</code> after <code>DBUtil.load(...)</code> (migrations never run). Judged by <strong>the order of the calls</strong>, following methods in the same file</td>
 </tr>
 <tr>
 <td>J302</td>
@@ -747,12 +760,17 @@ how to fix it is left out). Any <code>ERROR</code> fails the task; <code>WARN</c
 <tr>
 <td>J303</td>
 <td>ERROR</td>
-<td><code>BatchRegistry.sync</code> before <code>BatchRegistry.add</code> (every batch becomes <code>nothing</code>)</td>
+<td><code>BatchRegistry.sync</code> before <code>BatchRegistry.add</code> (every batch becomes <code>nothing</code>). Judged by call order, like J301</td>
 </tr>
 <tr>
 <td>J304</td>
 <td>WARN</td>
 <td>codegen is in use but MQ tables (<code>mq_scheduler</code> …) are missing from <code>codegen.exclude_tables</code></td>
+</tr>
+<tr>
+<td>J305</td>
+<td>ERROR</td>
+<td><code>System.exit(result.isExecuted() ? 0 : 1)</code> (<code>isExecuted()</code> means &quot;it ran&quot;, so a failed batch exits with 0). Also found through a variable, and as <code>if (result.isExecuted()) { System.exit(0); }</code>. Not reported when the same method looks at <code>completed</code> / <code>error</code> / <code>canceled</code></td>
 </tr>
 <tr>
 <td>J401</td>
@@ -762,12 +780,17 @@ how to fix it is left out). Any <code>ERROR</code> fails the task; <code>WARN</c
 <tr>
 <td>J402</td>
 <td>WARN</td>
-<td><code>Remember.forgetAll(...)</code> with no <code>Auth.revoke</code> / <code>revokeOthers</code> in the same file (sessions on other devices stay logged in)</td>
+<td><code>Remember.forgetAll(...)</code> with no <code>Auth.revoke</code> / <code>revokeOthers</code> in the same flow of calls (sessions on other devices stay logged in)</td>
 </tr>
 <tr>
 <td>J403</td>
 <td>WARN</td>
-<td><code>Lockout.waitSeconds</code> read first and <code>Lockout.fail</code> counted after, without <code>Lockout.attempt</code> (concurrent requests slip through)</td>
+<td><code>Lockout.waitSeconds</code> read first and <code>Lockout.fail</code> counted after, without <code>Lockout.attempt</code> in the same flow of calls (concurrent requests slip through)</td>
+</tr>
+<tr>
+<td>J404</td>
+<td>WARN</td>
+<td>Counting on the store directly with <code>RateLimits.store().consume(...)</code> (use <code>RateLimits.tryConsume(...)</code>). <strong><code>tryConsume</code> lets the request through when the store is down</strong>, so where you must refuse in that case the direct call is right: add an <code>ignore</code></td>
 </tr>
 <tr>
 <td>J501</td>
@@ -775,22 +798,66 @@ how to fix it is left out). Any <code>ERROR</code> fails the task; <code>WARN</c
 <td>The skills are not from the jimble version you use (run <code>jimbleSkills</code>)</td>
 </tr>
 <tr>
+<td>J502</td>
+<td>WARN</td>
+<td>A managed skill is missing, modified, awaiting an update, or retired but still present; review the individual file</td>
+</tr>
+<tr>
 <td>J601</td>
 <td>WARN</td>
-<td>An <code>error(...)</code> lambda returns <code>getMessage()</code> without comparing against 500 (DB errors and internal paths reach the client)</td>
+<td>An <code>error(...)</code> lambda returns <code>getMessage()</code> without checking for a 5xx status (DB errors and internal paths reach the client). Only writing it to a log is fine</td>
 </tr>
 <tr>
 <td>J602</td>
 <td>WARN</td>
-<td>A request value (<code>request().body…()</code> or a variable holding one) passed to <code>apply</code> / <code>setRow</code> / <code>valueRow</code> without listing the allowed columns</td>
+<td>A request value (<code>request().body…()</code>, or a variable holding or copying one) passed to the SQL builders' <code>apply</code> / <code>setRow</code> / <code>valueRow</code> without listing the allowed columns</td>
 </tr>
 <tr>
 <td>J701</td>
 <td>WARN</td>
-<td>An empty <code>catch</code> in a file that uses transactions (<code>db.begin()</code> / <code>db.transaction(...)</code> / <code>TransactionException</code>) (reports success when nothing was committed)</td>
+<td>An empty <code>catch</code> that discards a SQL failure inside a transaction, or a <code>TransactionException</code> (reports success when nothing was committed). A <code>catch</code> that cannot receive a SQL failure, such as <code>IOException</code>, is not reported</td>
+</tr>
+<tr>
+<td>J702</td>
+<td>ERROR</td>
+<td><code>try (Tx tx = db.begin())</code> that writes but never calls <code>commit</code> / <code>checkpoint</code> / <code>rollback</code> (silently rolled back). Read-only blocks, writes to another DB, and blocks that hand <code>tx</code> to something else, are not reported</td>
+</tr>
+<tr>
+<td>J703</td>
+<td>WARN</td>
+<td><code>db.begin()</code> not held by try-with-resources (an early <code>return</code> or an exception leaves it open). Not reported when it is closed in <code>finally</code>, rolled back in <code>catch</code>, returned, passed on, or kept in a field</td>
+</tr>
+<tr>
+<td>J704</td>
+<td>WARN</td>
+<td>Talking to the outside inside a transaction (the JDK's <code>HttpClient</code> and <code>URL</code>, OkHttp, Apache HttpClient, Jakarta Mail, <code>Mailer</code>). It cannot be rolled back, and locks are held while the other side is slow. Calls after the commit, and MQ <code>put()</code>, are not reported</td>
+</tr>
+<tr>
+<td>J705</td>
+<td>WARN</td>
+<td>One SELECT per loop item (N+1). Reported <strong>only when the loop variable flows into the SELECT's arguments</strong> (exceptions below)</td>
+</tr>
+<tr>
+<td>J706</td>
+<td>WARN</td>
+<td>Discarding a result that is pointless to discard: an <code>SQL.update(...)</code> that is never executed, <code>RateLimits.tryConsume</code>, <code>Lockout.attempt</code>, the validation <code>errors</code></td>
+</tr>
+<tr>
+<td>J707</td>
+<td>WARN</td>
+<td>A <code>Dsl.exists</code> / <code>Dsl.notExists</code> subquery with no link to the outer table (one matching row makes every outer row match). Conditions passed in variables, and aliased tables, are not reported</td>
+</tr>
+<tr>
+<td>J708</td>
+<td>WARN</td>
+<td>Reading a row fetched with the builder by column name, as in <code>row.getString(&quot;title&quot;)</code> (results are nested by table name, so it is silently <code>null</code>). Reported only when a table in the query has that column</td>
 </tr>
 </tbody>
 </table>
+<p><strong>What J705 does not report</strong>: chunks read with <code>in(...)</code>, loops that advance with <code>offset</code> or paging, going through several databases,
+locking rows one by one with <code>forUpdate</code>, <code>selectCached</code>, work handed to another thread, <code>while</code>, updates in a loop,
+SQL text built from the loop variable (such as a table name), and loops that always exit after the SELECT.</p>
+<p><strong>J702, J704 and J705 skip test sources</strong> (tests often roll back on purpose, or loop over a fixed handful of items).</p>
 <p>It also lists <strong>1.x code that 2.0 removed, or whose type or meaning 2.0 changed</strong> (all WARN; the rewrites are in <a href="./migrate-2">Moving to 2.0</a>).</p>
 <table>
 <thead>
@@ -868,9 +935,135 @@ how to fix it is left out). Any <code>ERROR</code> fails the task; <code>WARN</c
 </table>
 <p>J8xx and J9xx are <strong>always listed</strong>. <code>--target=2.0</code> is still accepted so scripts from the 1.5 days keep working, but it does nothing.</p>
 <div class="callout callout-note"><p class="callout-title">Note</p>
-<p>Java is not parsed into a syntax tree; comments and strings are blanked out first. <strong>Silence a false positive
-with <code>// jimble-check:ignore J101</code> on that line or the one above</strong> (<code># jimble-check:ignore J201</code> in configuration).</p>
+<p><strong>Silence a false positive with <code>// jimble-check:ignore J101</code> on that line or the one above</strong>
+(<code># jimble-check:ignore J201</code> in configuration).</p>
 </div>
+<h4 id="how-it-reads-java-and-what-it-could-not-verify">How it reads Java, and what it could not verify<a class="anchor" href="#how-it-reads-java-and-what-it-could-not-verify">#</a></h4>
+<p>From 3.4.0, J1xx, J3xx, J4xx, J6xx and J7xx look at the <strong>syntax tree and types</strong> (using the compiler that ships with the JDK; no new dependency).
+The check runs in a separate process on your app's toolchain JDK, so it reads Java 25 source even when Gradle itself runs on an older JDK.</p>
+<ul>
+<li><strong>It works on code that does not compile.</strong> It does not wait for your own module, for neighbouring modules or for codegen.
+Types from a neighbouring module come from its compiled classes, or from its source when there are none</li>
+<li><strong>Where a type is unknown, it goes by names alone</strong>, and it always says so (even with zero findings).
+That alone does not fail the task</li>
+</ul>
+<pre class="code"><code class="lang-text">[確かめられなかったこと] 1 件（型の分からない呼び出しは 2 / 310。コンパイルが通るようにするか、生成コードを作ってから流すと減る）
+    src/main/java/demo/PostController.java:41  型の分からない呼び出しが 2 件ある（名前だけで見た）
+</code></pre>
+<p>(What could not be verified: 1 item. 2 of 310 calls have an unknown type. The number drops once the code compiles or the generated code exists.)</p>
+<ul>
+<li>Call order is followed <strong>within one file</strong> only. <strong>J704 and J705 alone also follow other classes in the same module, up to two classes away</strong>,
+and report on the caller's line with the route, such as <code>Notice.order → Gateway.post → HttpClient.send</code>
+(not through interfaces, into neighbouring modules, or into constructors)</li>
+<li>J8xx and J9xx target 1.x code that does not compile, so they match the text and do not rely on types</li>
+</ul>
+<h4 id="adding-your-apps-own-rules">Adding your app's own rules<a class="anchor" href="#adding-your-apps-own-rules">#</a></h4>
+<p>From 3.4.0 you can declare your app's important conventions in <code>build.gradle.kts</code>. Unlike a note to an AI, breaking one fails the task.</p>
+<pre class="code"><code class="lang-kotlin">jimbleCheck {
+	<span class="h-c">// SELECT, UPDATE and DELETE on tables that have tenant_id need a condition on tenant_id</span>
+	requiredColumn(<span class="h-s">"tenant"</span>) {
+		column = <span class="h-s">"tenant_id"</span>
+		excludeTables(<span class="h-s">"plan"</span>, <span class="h-s">"prefecture"</span>)   <span class="h-c">// table names, or generated classes with their package</span>
+		excludePackages(<span class="h-s">"demo.admin"</span>)         <span class="h-c">// includes the packages below it</span>
+	}
+	<span class="h-c">// works for soft deletion too</span>
+	requiredColumn(<span class="h-s">"alive"</span>) {
+		column = <span class="h-s">"deleted_at"</span>
+		level = <span class="h-s">"WARN"</span>                        <span class="h-c">// the default is "ERROR"</span>
+	}
+	<span class="h-c">// a method that must not be called directly</span>
+	forbiddenCall(<span class="h-s">"mail"</span>) {
+		method = <span class="h-s">"io.jimble.util.mail.Mailer#send"</span>
+		message = <span class="h-s">"Use demo.mail.MailService.send (it keeps a record)"</span>
+		excludeClasses(<span class="h-s">"demo.mail.MailService"</span>)
+		excludePackages(<span class="h-s">"demo.batch.mail"</span>)
+	}
+}
+</code></pre>
+<p>The name you give becomes the rule id: findings read <code>[app:tenant ERROR]</code>, and <code>// jimble-check:ignore app:tenant</code> suppresses one.
+Declarations are per module. <strong>A column, table, class, method or package that does not exist is an error</strong> (a misspelled rule would find nothing).
+The task also fails when the generated code does not exist yet, because the column cannot be checked.</p>
+<blockquote>
+<p>[!WARNING]
+<strong>This alone does not guarantee tenant isolation.</strong> It catches common omissions early.
+It does not check that the value you compare with belongs to the right tenant, and there are things it does not look at (below).
+Use it together with tests that prove one tenant cannot see another's data.</p>
+</blockquote>
+<p><strong>How <code>requiredColumn</code> decides</strong> (when both <code>post</code> and <code>comment</code> have <code>tenant_id</code>)</p>
+<table>
+<thead>
+<tr>
+<th>Written as</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Post.tenant_id.eq(t)</code> and <code>Comment.tenant_id.eq(t)</code></td>
+<td>passes</td>
+</tr>
+<tr>
+<td><code>Post.tenant_id.eq(t)</code> and <code>Comment.tenant_id.eq(Post.tenant_id)</code></td>
+<td>passes (joined on the same column to a restricted table)</td>
+</tr>
+<tr>
+<td>only <code>Post.tenant_id.eq(t)</code>, joined with <code>Comment.post_id.eq(Post.id)</code></td>
+<td>reports <code>comment</code></td>
+</tr>
+<tr>
+<td>only <code>Comment.tenant_id.eq(Post.tenant_id)</code></td>
+<td>reports both (no tenant has been chosen)</td>
+</tr>
+<tr>
+<td>a condition on the base table in the <code>on</code> of a <code>LEFT JOIN</code></td>
+<td>reports the base table (<code>on</code> does not remove its rows)</td>
+</tr>
+<tr>
+<td><code>Post.tenant_id.eq(t).or(...)</code></td>
+<td>reported (not restricted). <code>Dsl.anyOf(a, b).and(Post.tenant_id.eq(t))</code> passes</td>
+</tr>
+</tbody>
+</table>
+<p>Tables inside subqueries and <code>EXISTS</code> are checked one by one in the same way.
+A builder held in a variable is judged <strong>at each place it runs, using the conditions added up to that point</strong> (running it before adding the condition is reported).
+Any comparison with a value counts. For <code>deleted_at</code>, both <code>is_null()</code> and <code>is_not_null()</code> (a trash screen) pass; <code>tenant_id.not(x)</code> passes too.</p>
+<p><strong>What cannot be verified</strong> is listed separately from violations and does not fail the task by itself.</p>
+<pre class="code"><code class="lang-text">[app:tenant 確かめられない] 1 件（条件を同じ文に直接書くと確かめられる。目で確かめたものは // jimble-check:ignore app:tenant で消せる）
+    src/main/java/demo/PostRepository.java:24  Post に tenant_id の条件があるか分からない（条件を変数やメソッドで組み立てていて、中が見えない）
+</code></pre>
+<p>(Cannot be verified: 1 item. The condition is built through a variable or a method whose contents are not visible.)</p>
+<ul>
+<li>Variables assigned once and not modified, and methods in the same module that are only <code>return condition;</code>, are followed</li>
+<li>Conditions added to a list, received as a parameter, passed as <code>where(Data)</code> or <code>apply(Data)</code>, added only inside a branch, methods that a subclass overrides, comparisons with another column other than <code>eq</code>, and methods that return a half-built builder cannot be verified</li>
+<li><strong>Write the required condition directly in the statement and it passes, even with other conditions that are not visible.</strong> That is the surest form</li>
+</ul>
+<p><strong>What it does not look at</strong></p>
+<ul>
+<li><strong>SQL written as a string</strong> (<code>db.selectList(&quot;SELECT ...&quot;)</code>, <code>new FreeSQL(...)</code>, columns of a <code>SQL.sub</code> named by a string)</li>
+<li><code>INSERT</code> (a <code>SELECT</code> given to an <code>INSERT</code> is checked)</li>
+<li>Test sources (also for <code>forbiddenCall</code>)</li>
+</ul>
+<p><code>forbiddenCall</code> covers every overload of the method and method references (<code>Mailer::send</code>).
+It does not look inside the class itself, nor at reflective calls.</p>
+<h4 id="machine-readable-output-json">Machine-readable output (JSON)<a class="anchor" href="#machine-readable-output-json">#</a></h4>
+<p>The same content is written to <code>build/reports/jimble/jimbleCheck.json</code> on every run, including runs that fail on an <code>ERROR</code>.</p>
+<pre class="code"><code class="lang-json">{
+  <span class="h-s">"format"</span>: <span class="h-n">1</span>,
+  <span class="h-s">"project"</span>: <span class="h-s">":app"</span>,
+  <span class="h-s">"jimble"</span>: <span class="h-s">"3.4.0"</span>,
+  <span class="h-s">"summary"</span>: { <span class="h-s">"error"</span>: <span class="h-n">1</span>, <span class="h-s">"warn"</span>: <span class="h-n">0</span>, <span class="h-s">"files"</span>: <span class="h-n">42</span>, <span class="h-s">"calls"</span>: <span class="h-n">310</span>, <span class="h-s">"unresolvedCalls"</span>: <span class="h-n">2</span> },
+  <span class="h-s">"findings"</span>: [
+    { <span class="h-s">"rule"</span>: <span class="h-s">"J301"</span>, <span class="h-s">"level"</span>: <span class="h-s">"ERROR"</span>, <span class="h-s">"file"</span>: <span class="h-s">"src/main/java/demo/Boot.java"</span>, <span class="h-s">"line"</span>: <span class="h-n">12</span>, <span class="h-s">"message"</span>: <span class="h-s">"…"</span>, <span class="h-s">"fix"</span>: <span class="h-s">"…"</span>, <span class="h-s">"url"</span>: <span class="h-s">"https://jimble.io/ja/codegen.md"</span> }
+  ],
+  <span class="h-s">"unverified"</span>: [
+    { <span class="h-s">"rule"</span>: <span class="h-s">""</span>, <span class="h-s">"file"</span>: <span class="h-s">"src/main/java/demo/PostController.java"</span>, <span class="h-s">"line"</span>: <span class="h-n">41</span>, <span class="h-s">"calls"</span>: <span class="h-n">2</span>, <span class="h-s">"reason"</span>: <span class="h-s">"…"</span> }
+  ],
+  <span class="h-s">"declarationErrors"</span>: []
+}
+</code></pre>
+<p><code>file</code> is relative to the project. Entries not tied to a file or a line have <code>&quot;&quot;</code> and <code>0</code>.
+<code>rule</code> in <code>unverified</code> is set (such as <code>app:tenant</code>) only for your app's own rules. <code>declarationErrors</code> lists mistakes in the declarations.
+<code>format</code> goes up when a field is removed or changes meaning (not when one is added).</p>
 
 		</article>
 

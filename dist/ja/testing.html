@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>テスト - jimble</title>
-<meta name="description" content="本物のサーバーを立てて叩く。DB を使うテストは分ける">
+<meta name="description" content="本物のサーバーを立てて叩く。ログイン済み・CSRF・SQL の本数・DB の後始末の部品">
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMxYjFmMjQiLz48dGV4dCB4PSIzMiIgeT0iNDUiIGZvbnQtZmFtaWx5PSJIZWx2ZXRpY2EsQXJpYWwsc2Fucy1zZXJpZiIgZm9udC1zaXplPSI0MCIgZm9udC13ZWlnaHQ9IjcwMCIgZmlsbD0iI2ZmZmZmZiIgdGV4dC1hbmNob3I9Im1pZGRsZSI+ajwvdGV4dD48L3N2Zz4=">
 <link rel="stylesheet" href="../static/site.css">
 </head>
@@ -224,9 +224,31 @@
 	<main id="main">
 		<article>
 			<h1 id="テスト">テスト<a class="anchor" href="#テスト">#</a></h1>
-<p>jimble に<strong>テスト専用のモジュールやアノテーションはありません。</strong>
-JUnit 5 と <code>java.net.http.HttpClient</code> だけで書きます。</p>
-<p>道具はこれだけです。</p>
+<p><strong>テストの部品 <code>jimble-test</code> を使います</strong>（3.4.0 から）。
+本物のサーバーを空いたポートで立てて叩くので、ルーティング・フィルタ・エラー処理・
+Content-Type まで通しで確かめられます。注釈はありません。JUnit にも依存していません。</p>
+<div class="callout callout-note"><p class="callout-title">補足</p>
+<p><strong>3.3.0 までの版に <code>jimble-test</code> はありません。</strong><code>jimble-web</code> と同じ版を指定してください。
+main を試す場合は本体をローカルへ publish し、<code>gradle/libs.versions.toml</code> の版を
+<code>jimble-web</code> と <code>jimble-test</code> の両方に指定してください（<a href="./cli#手元でビルドした-jimble-を使うとき">CLI</a>）。</p>
+</div>
+<pre class="code"><code class="lang-kotlin"><span class="h-k">dependencies</span> {
+	testImplementation(<span class="h-s">"io.jimble:jimble-test:3.4.0"</span>)   <span class="h-c">// jimble-web と同じ版</span>
+
+	testImplementation(platform(<span class="h-s">"org.junit:junit-bom:6.1.3"</span>))
+	testImplementation(<span class="h-s">"org.junit.jupiter:junit-jupiter"</span>)
+	testRuntimeOnly(<span class="h-s">"org.junit.platform:junit-platform-launcher"</span>)
+}
+
+<span class="h-k">tasks</span>.withType&lt;Test&gt;().configureEach {
+	useJUnitPlatform()
+}
+</code></pre>
+<div class="callout callout-trap"><p class="callout-title">落とし穴</p>
+<p><strong>必ず <code>testImplementation</code> に書いてください。<code>implementation</code> にしないこと。</strong>
+パスワード無しでログイン済みにする部品が入っています。
+jimble のほかのモジュールは、このモジュールに依存していません。</p>
+</div>
 <table>
 <thead>
 <tr>
@@ -236,91 +258,130 @@ JUnit 5 と <code>java.net.http.HttpClient</code> だけで書きます。</p>
 </thead>
 <tbody>
 <tr>
-<td>サーバーを立てる</td>
-<td><code>JimbleServer.start(app, 0)</code>（<strong>ポート 0 で空いているところ</strong>）</td>
+<td>サーバーを立てる・止める</td>
+<td><code>TestServer.start(app)</code> / <code>close()</code></td>
 </tr>
 <tr>
-<td>止める</td>
-<td><code>server.stop()</code></td>
+<td>叩く</td>
+<td><code>server.client()</code> → <code>get</code> / <code>postForm</code> / <code>postJson</code> / <code>send</code></td>
 </tr>
 <tr>
-<td>HTTP を投げる</td>
-<td>JDK の <code>HttpClient</code></td>
+<td>CSRF のトークンを読む</td>
+<td><code>client.csrfFrom(&quot;/画面&quot;)</code></td>
+</tr>
+<tr>
+<td>ログイン済みで始める</td>
+<td><code>client.loginAs(principal)</code> / <code>loginAs(principal, 種別)</code></td>
+</tr>
+<tr>
+<td>SQL の本数を確かめる</td>
+<td><code>SqlCount.atMost(3, () -&gt; ...)</code></td>
+</tr>
+<tr>
+<td>表を空にする</td>
+<td><code>TestDb.named(&quot;app_test&quot;, db).truncate(&quot;post&quot;)</code></td>
 </tr>
 <tr>
 <td>設定を差し替える</td>
-<td><code>Conf.replace(config)</code> / <code>Conf.reload()</code></td>
-</tr>
-<tr>
-<td>DB を使う</td>
-<td><code>DBUtil.load(...)</code> / <code>Migration.install()</code> / <code>DBUtil.stop()</code></td>
+<td><code>TestConf.with(&quot;...&quot;)</code></td>
 </tr>
 </tbody>
 </table>
+<p><code>io.jimble.test</code> は <strong>preview</strong> です。使われ方を見て形を直すので、
+<a href="./versioning">互換の約束</a>の対象外です。</p>
 <h2 id="立てて叩く">立てて、叩く<a class="anchor" href="#立てて叩く">#</a></h2>
-<p><strong>これが基本形です。</strong> 実際に Helidon が起動するので、
-ルーティング・フィルタ・エラー処理・Content-Type まで通しで確かめられます。</p>
-<pre class="code"><code class="lang-java"><span class="h-a">@BeforeAll</span>
-<span class="h-k">static</span> <span class="h-k">void</span> startServer () {
+<pre class="code"><code class="lang-java"><span class="h-a">@AutoClose</span>                        <span class="h-c">// テストのクラスが終わると止まる（JUnit 5.11 以降）</span>
+<span class="h-k">static</span> TestServer server;
 
-	server = JimbleServer.start(<span class="h-k">new</span> SampleApp(), <span class="h-n">0</span>);
-	client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(<span class="h-n">5</span>)).build();
-
+<span class="h-a">@BeforeAll</span>
+<span class="h-k">static</span> <span class="h-k">void</span> start () {
+	server = TestServer.start(<span class="h-k">new</span> App());
 }
 
-<span class="h-a">@AfterAll</span>
-<span class="h-k">static</span> <span class="h-k">void</span> stopServer () {
+<span class="h-a">@Test</span>
+<span class="h-k">void</span> hello () {
 
-	<span class="h-k">if</span> (server != <span class="h-k">null</span>) {
-		server.stop();
-	}
+	TestResponse res = server.client().get(<span class="h-s">"/hello"</span>);
 
-}
-
-<span class="h-c">/**
- * リクエストを送る
- */</span>
-<span class="h-k">private</span> <span class="h-k">static</span> HttpResponse&lt;String&gt; request (String method, String path) <span class="h-k">throws</span> Exception {
-
-	HttpRequest request = HttpRequest.newBuilder()
-		.uri(URI.create(<span class="h-s">"http://127.0.0.1:"</span> + server.port() + path))
-		.method(method, HttpRequest.BodyPublishers.noBody())
-		.timeout(Duration.ofSeconds(<span class="h-n">10</span>))
-		.build();
-
-	<span class="h-k">return</span> client.send(request, HttpResponse.BodyHandlers.ofString());
+	assertEquals(<span class="h-n">200</span>, res.status(), res::toString);   <span class="h-c">// 落ちたら、返ってきた本文が見える</span>
+	assertEquals(<span class="h-s">"hello"</span>, res.body());
 
 }</code></pre>
-<p>ポートを <code>0</code> にするのが要点です。固定にすると、
-<strong>他のテストと同時に走ったときだけ落ちます。</strong></p>
-<pre class="code"><code class="lang-java"><span class="h-a">@Test</span>
-<span class="h-k">void</span> hello () <span class="h-k">throws</span> Exception {
-	assertEquals(<span class="h-s">"hello"</span>, request(<span class="h-s">"GET"</span>, <span class="h-s">"/hello"</span>).body());
-}
-</code></pre>
-<div class="callout callout-tip"><p class="callout-title">こつ</p>
-<p><code>HttpClient</code> に <code>CookieManager</code> を持たせると、セッション・CSRF・Flash まで通ります。
-リダイレクトを検証したいときは <code>followRedirects(HttpClient.Redirect.NEVER)</code> にしてください
-（既定では追ってしまい、302 を見られません）。</p>
+<ul>
+<li>**リダイレクトは追いません。**302 と <code>res.location()</code> をそのまま見られます</li>
+<li>**<code>server.client()</code> は、呼ぶたびに別のブラウザです。**2人ぶんの操作はクライアントを2つ作ります</li>
+<li><code>cookie.secure = true</code> のままでも Cookie を持ち回ります</li>
+<li><code>PUT</code>・<code>DELETE</code> などは <code>client.send(&quot;DELETE&quot;, &quot;/posts/1&quot;)</code>、
+<code>client.send(&quot;PUT&quot;, &quot;/posts/1&quot;, &quot;application/json&quot;, &quot;{...}&quot;)</code></li>
+<li><code>Authorization</code> などは <code>client.header(&quot;Authorization&quot;, &quot;Bearer ...&quot;)</code>（それからのリクエスト全部に付きます）</li>
+</ul>
+<div class="callout callout-note"><p class="callout-title">補足</p>
+<p>**同時に立てられるのは1つです。**前のものが閉じていなければ、
+<code>TestServer.start</code> が「前の TestServer が閉じていません」と例外にし、立てた場所を原因に付けます。
+止め忘れが、あとのテストの不思議な失敗にならないようにするためです。
+環境が本番（<code>production</code>）のときも断ります。</p>
 </div>
-<h2 id="http-を通さずにルータだけ叩く">HTTP を通さずにルータだけ叩く<a class="anchor" href="#http-を通さずにルータだけ叩く">#</a></h2>
-<p>サーバーを立てずに <code>Dispatcher</code> を直接呼ぶこともできます。速いぶん、
-Helidon 側の挙動（ストリーム送信や圧縮）は確かめられません。</p>
-<pre class="code"><code class="lang-java"><span class="h-k">private</span> Fakes.FakeResponseSink dispatch (JimbleApp app, String method, String rawPath) {
+<h2 id="フォームと-csrf">フォームと CSRF<a class="anchor" href="#フォームと-csrf">#</a></h2>
+<pre class="code"><code class="lang-java">TestClient client = server.client();     <span class="h-c">// 呼ぶたびに別のブラウザ（Cookie を共有しない）</span>
 
-	Dispatcher dispatcher = <span class="h-k">new</span> Dispatcher(app);
-	Fakes.FakeRequestSource source = <span class="h-k">new</span> Fakes.FakeRequestSource(method, rawPath);
-	Fakes.FakeResponseSink sink = <span class="h-k">new</span> Fakes.FakeResponseSink();
+client.csrfFrom(<span class="h-s">"/requests/new"</span>);        <span class="h-c">// 画面を開き、hidden の csrf_token を読む</span>
 
-	<span class="h-k">try</span> (WebContext context = <span class="h-k">new</span> WebContext(source, sink)) {
-		dispatcher.dispatch(context);
-		<span class="h-k">return</span> sink;
-	}</code></pre>
+TestResponse res = client.postForm(<span class="h-s">"/requests"</span>, <span class="h-s">"kind"</span>, <span class="h-s">"travel"</span>, <span class="h-s">"items[0][name]"</span>, <span class="h-s">"新幹線"</span>);
+
+assertEquals(<span class="h-n">201</span>, res.status(), res::toString);
+assertEquals(<span class="h-s">"travel"</span>, res.json().getString(<span class="h-s">"kind"</span>));</code></pre>
+<p><strong>トークンは自動では付きません。</strong><code>csrfFrom</code> を呼ぶまでは、CSRF のあるアプリの POST は 403 です。
+自動にすると、画面に hidden を書き忘れたことをテストが隠してしまうためです。
+読むのは <code>&lt;input name=&quot;csrf_token&quot;&gt;</code> か <code>&lt;meta name=&quot;csrf-token&quot;&gt;</code> で、
+送るのは <code>X-CSRF-Token</code> ヘッダです。JSON などで配るアプリは <code>client.csrfToken(値)</code> で渡します。</p>
+<h2 id="ログイン済みで始める">ログイン済みで始める<a class="anchor" href="#ログイン済みで始める">#</a></h2>
+<pre class="code"><code class="lang-java">TestClient member = server.client().loginAs(Principal.of(<span class="h-n">1</span>, <span class="h-s">"申請 太郎"</span>, <span class="h-s">"member"</span>));
+
+assertEquals(<span class="h-s">"申請 太郎"</span>, member.get(<span class="h-s">"/me"</span>).body());
+assertEquals(<span class="h-n">403</span>, member.get(<span class="h-s">"/approvals"</span>).status());      <span class="h-c">// 役割が足りない</span>
+
+<span class="h-c">// ログインの種別（Auth.REALM）があるなら2つ目に渡す</span>
+TestClient operator = server.client().loginAs(Principal.of(<span class="h-n">9</span>, <span class="h-s">"運用"</span>, <span class="h-s">""</span>), <span class="h-s">"operator"</span>);
+
+assertEquals(<span class="h-n">200</span>, operator.get(<span class="h-s">"/admin"</span>).status());</code></pre>
+<p>ログインの画面を通らず、テストの側で <code>Auth.login</code> を呼んで本物のセッションを作ります。
+**本体に「テスト用の入口」はありません。**役割・種別・ログアウト・締め出しは本番と同じに効きます。</p>
+<ul>
+<li>**パスワードも、その ID の人が居るかも見ません。**表の行が要る画面なら、先に行を入れます</li>
+<li>「いまパスワードを入れた人」として入るので、<code>Auth.FULL_AUTH</code> のルートも通ります</li>
+<li><code>session.store = none</code> だと例外です（黙って未ログインにはしません）。テストの設定で <code>db</code> / <code>redis</code> / <code>cookie</code> にします</li>
+<li>**ログインそのもののテストには使わないでください。**ログインの画面へ <code>postForm</code> します</li>
+<li>CSRF のトークンは忘れるので、<code>csrfFrom</code> は <code>loginAs</code> のあとに呼びます</li>
+</ul>
+<h2 id="sql-の本数を確かめるn1">SQL の本数を確かめる（N+1）<a class="anchor" href="#sql-の本数を確かめるn1">#</a></h2>
+<pre class="code"><code class="lang-java"><span class="h-a">@Test</span>
+<span class="h-a">@DisplayName</span>(<span class="h-s">"1ページの件数を増やしても SQL の本数は増えない（N+1 になっていない）"</span>)
+<span class="h-k">void</span> listDoesNotRunQueriesPerRow () {
+
+	<span class="h-c">// 一覧と総件数の2本</span>
+	TestResponse response = SqlCount.atMost(<span class="h-n">2</span>, () -&gt; client.get(<span class="h-s">"/requests?per=60"</span>));
+
+	assertEquals(SEEDED, response.json().getDataList(<span class="h-s">"items"</span>).size());
+
+}</code></pre>
+<p>上限を超えると、流れた SQL を多い順に出して落ちます。</p>
+<pre class="code"><code class="lang-text">SQL が 21 本流れました（上限 2 本）
+  20 回: SELECT * FROM staff WHERE id = ?
+  1 回: SELECT * FROM request ORDER BY id DESC LIMIT 20
+</code></pre>
+<p>**行が何件もある状態で数えてください。**1件しか無いと、N+1 でも本数が増えません。
+本数を比べたいとき・決まった表だけ数えたいときは、
+<code>SqlCount.capture(() -&gt; ...)</code> が流れた SQL の一覧を返します。</p>
 <div class="callout callout-warn"><p class="callout-title">注意</p>
-<p><code>Fakes</code>（上のコードの <code>FakeRequestSource</code> / <code>FakeResponseSink</code>）は
-<strong>jimble のテストの中にあるもので、公開していません。</strong>
-アプリから同じことをするなら <code>RequestSource</code> / <code>ResponseSink</code> を自分で実装します。
-手間に見合うことは少ないので、<strong>まずは上の「立てて、叩く」を使ってください。</strong></p>
+<ul>
+<li>**数えるのはプロセス全体です。**並べて走らせたテストやスケジューラの SQL も混ざります</li>
+<li>DB セッションや締め出しの確認で jimble が流す SQL も入ります。
+<strong>初めて使うときは、jimble の表を作る SQL も混ざる</strong>ので、先に1回叩いてから数えます</li>
+<li>失敗した SQL と <code>COMMIT</code> は数えません。一括実行は、まとめて送る1回が1本です</li>
+<li>バインドした値は出ません（<code>?</code> のまま）。<strong>SQL の文字列に直に書いた値は、そのまま出ます</strong></li>
+<li>トレースの口を借りるので、<code>Tracing.use(...)</code> をしたままだと例外になります。
+テストでは <code>Tracing.off()</code> にしてください</li>
+</ul>
 </div>
 <h2 id="db-を使うテスト">DB を使うテスト<a class="anchor" href="#db-を使うテスト">#</a></h2>
 <h3 id="分ける">分ける<a class="anchor" href="#分ける">#</a></h3>
@@ -367,20 +428,21 @@ db {
 
 	Conf.reload();
 
-	<span class="h-c">/*
-	 * &lt;b&gt;本番の入口と同じものを呼ぶ。&lt;/b&gt;
-	 * ここでテストだけの用意を書くと、入口が変わったときに&lt;b&gt;テストだけ通る&lt;/b&gt;。
-	 */</span>
+	<span class="h-c">// 本番の入口と同じものを呼ぶ（Migration.install と DBUtil.load が入っている）</span>
 	Bootstrap.load();
 
-	<span class="h-c">// ポート 0 で空いているところを使う。他のテストと衝突しない</span>
-	server = JimbleServer.start(<span class="h-k">new</span> BlogApp(), <span class="h-n">0</span>);
+	server = TestServer.start(<span class="h-k">new</span> FormsApp());
 
-	client = HttpClient.newBuilder()
-		.connectTimeout(Duration.ofSeconds(<span class="h-n">5</span>))
-		.cookieHandler(<span class="h-k">new</span> CookieManager())
-		.followRedirects(HttpClient.Redirect.NEVER)
-		.build();
+}
+
+<span class="h-a">@AfterAll</span>
+<span class="h-k">static</span> <span class="h-k">void</span> stopServer () {
+
+	<span class="h-k">if</span> (server != <span class="h-k">null</span>) {
+		server.close();
+	}
+
+	DBUtil.stop();
 
 }</code></pre>
 <p>順番が決まっています。</p>
@@ -388,10 +450,23 @@ db {
 <li><strong><code>Conf.reload()</code></strong> — 環境（<code>jimble.env</code>）は最初に読まれた時点で決まっているので、読み直す</li>
 <li><code>Migration.install()</code> — テーブルを作る</li>
 <li><code>DBUtil.load(...)</code> — 接続する</li>
-<li><code>JimbleServer.start(app, 0)</code></li>
+<li><code>TestServer.start(app)</code></li>
 </ol>
-<p>後始末は <code>@AfterAll</code> の <code>DBUtil.stop()</code>、
-各テストの前に <code>TRUNCATE TABLE ...</code> です。</p>
+<p><strong>サーバーを閉じてから <code>DBUtil.stop()</code> です。</strong>
+<code>@AutoClose</code> は <code>@AfterAll</code> のあとに閉じるので、DB を使うテストでは <code>@AfterAll</code> に2つ並べます。</p>
+<h3 id="表を空にする">表を空にする<a class="anchor" href="#表を空にする">#</a></h3>
+<pre class="code"><code class="lang-java"><span class="h-a">@BeforeEach</span>
+<span class="h-k">void</span> clean () {
+	TestDb.named(<span class="h-s">"app_test"</span>, AppDb.db()).truncate(<span class="h-s">"post_comment"</span>, <span class="h-s">"post"</span>);
+}
+</code></pre>
+<p>**DB の名前は必ず書きます。**接続先に聞いた名前と1文字でも違えば、消さずに例外にします。
+環境が <code>production</code> / <code>staging</code> のときも断ります。連番も最初に戻します。</p>
+<ul>
+<li>PostgreSQL は1文で空にするので、渡した表どうしの外部キーは気にしなくてかまいません</li>
+<li>MySQL は、外部キーで参照されている表の <code>TRUNCATE</code> を断ります。その表は <code>DELETE</code> してください</li>
+<li>渡していない表まで空にすること（<code>CASCADE</code>）はしません</li>
+</ul>
 <div class="callout callout-trap"><p class="callout-title">落とし穴</p>
 <p><strong>テストごとに自動でロールバックする仕組みはありません。</strong>
 書いたものは残ります。<code>@BeforeEach</code> で消してください。</p>
@@ -403,15 +478,38 @@ db {
 Gradle の共有サービス（<code>maxParallelUsages = 1</code>）で直列にするのが確実です。</p>
 </div>
 <h2 id="設定を差し替える">設定を差し替える<a class="anchor" href="#設定を差し替える">#</a></h2>
-<pre class="code"><code class="lang-java"><span class="h-c">// 既存の設定に重ねる（ふつうはこちら）</span>
-Conf.replace(ConfigFactory
-	.parseString(<span class="h-s">"upload.max_file_size = 10"</span>)
-	.withFallback(Conf.conf().config()));
-</code></pre>
-<div class="callout callout-trap"><p class="callout-title">落とし穴</p>
-<p><code>Conf.replace</code> は<strong>グローバルで、元に戻す口がありません。</strong>
-差し替えたテストは <code>@AfterEach</code> で <code>Conf.reload()</code> してください。
-忘れると、<strong>あとから走ったテストだけが落ちます</strong>（しかも実行順しだいで変わります）。</p>
+<pre class="code"><code class="lang-java"><span class="h-k">try</span> (TestConf _ = TestConf.with(<span class="h-s">"upload.max_file_size = 10"</span>)) {
+	assertEquals(<span class="h-n">10</span>, Conf.conf().getInt(<span class="h-s">"upload.max_file_size"</span>));
+}
+<span class="h-c">// 抜けたら戻っている（例外で抜けても）</span></code></pre>
+<p>いまの設定に重ね、抜けると戻します。入れ子にもできます。
+閉じる順を間違えたときと、途中で <code>Conf.reload()</code> したときは、閉じるところで例外になります。</p>
+<div class="callout callout-warn"><p class="callout-title">注意</p>
+<p><strong>プロセス全体に効きます。<strong>並べて走らせたテストにも見えます。
+ポート・接続プール・セッションの置き場のように</strong>起動のときに1度だけ読む設定</strong>は、
+立てたあとに差し替えても変わりません。</p>
+</div>
+<p><code>Conf.replace(config)</code> を直に使うと、元に戻す口がありません。使うなら <code>@AfterEach</code> で <code>Conf.reload()</code> します。</p>
+<h2 id="部品を使わずに書く">部品を使わずに書く<a class="anchor" href="#部品を使わずに書く">#</a></h2>
+<p><code>JimbleServer.start(app, 0)</code>（<strong>ポート 0 で空いているところ</strong>）と JDK の <code>HttpClient</code> でも書けます。
+同時に2つ立てる・<code>multipart</code> を送る・WebSocket を繋ぐときは、こちらを使います。</p>
+<p>サーバーを立てずに <code>Dispatcher</code> を直接呼ぶこともできます。速いぶん、
+Helidon 側の挙動（ストリーム送信や圧縮）は確かめられません。</p>
+<pre class="code"><code class="lang-java"><span class="h-k">private</span> Fakes.FakeResponseSink dispatch (JimbleApp app, String method, String rawPath) {
+
+	Dispatcher dispatcher = <span class="h-k">new</span> Dispatcher(app);
+	Fakes.FakeRequestSource source = <span class="h-k">new</span> Fakes.FakeRequestSource(method, rawPath);
+	Fakes.FakeResponseSink sink = <span class="h-k">new</span> Fakes.FakeResponseSink();
+
+	<span class="h-k">try</span> (WebContext context = <span class="h-k">new</span> WebContext(source, sink)) {
+		dispatcher.dispatch(context);
+		<span class="h-k">return</span> sink;
+	}</code></pre>
+<div class="callout callout-warn"><p class="callout-title">注意</p>
+<p><code>Fakes</code>（上のコードの <code>FakeRequestSource</code> / <code>FakeResponseSink</code>）は
+<strong>jimble のテストの中にあるもので、公開していません</strong>（<code>jimble-test</code> にも入っていません）。
+アプリから同じことをするなら <code>RequestSource</code> / <code>ResponseSink</code> を自分で実装します。
+手間に見合うことは少ないので、<strong>まずは「立てて、叩く」を使ってください。</strong></p>
 </div>
 <h2 id="jimble-自身のテストを動かす">jimble 自身のテストを動かす<a class="anchor" href="#jimble-自身のテストを動かす">#</a></h2>
 <pre class="code"><code class="lang-bash"><span class="h-k">./gradlew</span> build                 # DB 不要のぶん
@@ -442,10 +540,6 @@ JIMBLE_TEST_PG_PASSWORD=jimble \
 履歴が混ざって<b>jimble 本体のマイグレーションテストが落ちて</b>いました。
 落ち方が「フレームワークの不具合」に見えるのが厄介なところでした。</p>
 </div>
-<div class="callout callout-note"><p class="callout-title">補足</p>
-<p><code>jimble new</code> が作る雛形には、まだテストの足場（JUnit の依存と <code>dbTest</code>）が入っていません。
-上のとおり手で足してください。</p>
-</div>
 
 		</article>
 
@@ -463,12 +557,16 @@ JIMBLE_TEST_PG_PASSWORD=jimble \
 		<p class="section">このページ</p>
 		<ul>
 			<li class="level-2"><a href="#立てて叩く">立てて、叩く</a></li>
-			<li class="level-2"><a href="#http-を通さずにルータだけ叩く">HTTP を通さずにルータだけ叩く</a></li>
+			<li class="level-2"><a href="#フォームと-csrf">フォームと CSRF</a></li>
+			<li class="level-2"><a href="#ログイン済みで始める">ログイン済みで始める</a></li>
+			<li class="level-2"><a href="#sql-の本数を確かめるn1">SQL の本数を確かめる（N+1）</a></li>
 			<li class="level-2"><a href="#db-を使うテスト">DB を使うテスト</a></li>
 			<li class="level-3"><a href="#分ける">分ける</a></li>
 			<li class="level-3"><a href="#立ち上げる">立ち上げる</a></li>
+			<li class="level-3"><a href="#表を空にする">表を空にする</a></li>
 			<li class="level-3"><a href="#並べて走らせない">並べて走らせない</a></li>
 			<li class="level-2"><a href="#設定を差し替える">設定を差し替える</a></li>
+			<li class="level-2"><a href="#部品を使わずに書く">部品を使わずに書く</a></li>
 			<li class="level-2"><a href="#jimble-自身のテストを動かす">jimble 自身のテストを動かす</a></li>
 		</ul>
 	</nav>

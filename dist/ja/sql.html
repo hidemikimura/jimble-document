@@ -280,6 +280,64 @@ SQL.update(User.instance()).setRow(form, User.nickname, User.bio).where(User.id.
 <p><strong><code>NULL</code> との比較は <code>is_null()</code> / <code>is_not_null()</code> で書きます。</strong>
 <code>eq(null)</code> / <code>not(null)</code> は組み立て時に <code>SqlBuildException</code> になります。<code>= NULL</code> はどの行にも当たらないためです。</p>
 </div>
+<h3 id="列の型と合わない値は断ります340">列の型と合わない値は断ります（3.4.0）<a class="anchor" href="#列の型と合わない値は断ります340">#</a></h3>
+<pre class="code"><code class="lang-java">.where(Post.id.eq(<span class="h-s">"abc"</span>))        <span class="h-c">// SqlBuildException</span>
+.where(Post.id.eq(<span class="h-s">"12"</span>))         <span class="h-c">// 通る（数として読める文字）</span>
+.where(Post.published.eq(<span class="h-s">"true"</span>)) <span class="h-c">// SqlBuildException</span>
+</code></pre>
+<p>MySQL / MariaDB は数の列と文字を比べるとき、<code>'abc'</code> を <strong>0</strong>、<code>'12abc'</code> を <strong>12</strong> と読みます。例外にならないので、
+誤った値が<strong>黙って違う行に当たっていました</strong>（MariaDB では <code>DELETE ... WHERE id = '12abc'</code> が 12 の行を消します）。
+jimble は生成された列の型と照らし、DB に投げる前に <code>SqlBuildException</code> にします。</p>
+<table>
+<thead>
+<tr>
+<th>列の型</th>
+<th>通す値</th>
+<th>断る値</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>long</code> / <code>int</code> / <code>double</code></td>
+<td>数の型すべて、<code>Boolean</code>、数として読める文字（<code>&quot;12&quot;</code> <code>&quot; 12 &quot;</code> <code>&quot;+1.5&quot;</code> <code>&quot;1e3&quot;</code>）</td>
+<td>空文字、<code>&quot;abc&quot;</code> <code>&quot;12abc&quot;</code> <code>&quot;12,000&quot;</code> <code>&quot;NaN&quot;</code>、全角の数字、日時、enum、<code>UUID</code>、<code>Data</code>、バイナリ</td>
+</tr>
+<tr>
+<td><code>boolean</code></td>
+<td><code>Boolean</code>、数の型すべて、数として読める文字（<code>&quot;1&quot;</code> <code>&quot;0&quot;</code>）</td>
+<td><strong><code>&quot;true&quot;</code> <code>&quot;false&quot;</code></strong>（MySQL はどちらも 0 と読みます）、空文字、上と同じ型</td>
+</tr>
+<tr>
+<td><code>Date</code></td>
+<td><code>Date</code>・<code>Timestamp</code>・java.time の日付と日時、日時の形の文字（<code>&quot;2026-12-01&quot;</code> <code>&quot;2026/12/01 10:00&quot;</code> <code>&quot;2026-12-01T10:00:00+09:00&quot;</code> <code>&quot;20261201&quot;</code>）、同じ形の数、0</td>
+<td><code>&quot;abc&quot;</code>、空文字、<code>&quot;2026-12&quot;</code>、<code>&quot;2026-13-01&quot;</code>、エポックの秒とミリ秒、時刻だけ、<code>Boolean</code>、enum、<code>UUID</code>、<code>Data</code>、バイナリ</td>
+</tr>
+<tr>
+<td><code>String</code> / <code>Data</code></td>
+<td>すべて</td>
+<td>なし</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><code>eq</code> <code>not</code> <code>gt</code> <code>lt</code> <code>ge</code> <code>le</code> <code>between</code>（両端）<code>in</code> <code>not_in</code>（要素ごと）を見ます。<code>like</code> などの文字の照合、列や式（<code>Dsl</code>）、副問い合わせは見ません</li>
+<li><code>SQL.template</code> の値の印は、<code>bind</code> のときに見ます</li>
+<li>**値は変えません。**通した値は、これまでと同じ形で DB に渡ります（PostgreSQL が <code>bigint</code> の列と <code>&quot;12&quot;</code> を比べられず断るのも、これまでどおりです）</li>
+<li>例外の文には列と型だけを書き、値は出しません</li>
+</ul>
+<div class="callout callout-trap"><p class="callout-title">落とし穴</p>
+<p><strong>リクエストの文字をそのまま渡すと、数でない入力（<code>?id=abc</code>）で 500 になります。</strong>
+<a href="./validation">検査</a>を先に通すか、<code>getLong</code> などで型を直してから渡してください。検索欄が空なら、条件ごと外します。</p>
+</div>
+<div class="callout callout-note"><p class="callout-title">補足</p>
+<p><strong>見ないところがあります。</strong><code>apply(Data)</code>・<code>SQL.sub(...)</code> の列・<code>TemporaryColumn</code>・<code>Column</code> を継承した列・<code>UPDATE</code> の <code>SET</code> と <code>INSERT</code> の値です。
+<code>SET</code> と <code>INSERT</code> は、strict モードの MySQL / MariaDB と PostgreSQL なら DB が断ります（<code>sql_mode</code> から strict を外していると、黙って 0 が入ります）。
+**3.3.0 までの codegen で作った生成物が残っていると、正しい値も断ることがあります。**PostgreSQL の <code>interval</code>・範囲型・配列と、名前に <code>int</code> / <code>date</code> を含む独自の型（<code>fingerprint</code> など）が、
+<code>int</code> か <code>Date</code> の列になっているためです。<code>./gradlew codegen</code> を流し直すと <code>String</code>（ドメインは元の型）の列になり、正しい値は通ります（<a href="./codegen">型の対応</a>）。
+**<code>String</code> の列に数を渡すのも通します。**MySQL では <code>code = 12</code> が <code>'12abc'</code> にも当たるので、文字にして渡してください。</p>
+</div>
+<p>上げてすぐに直せないときは、<code>sql.value_check = warn</code> で例外の代わりに WARN のログにできます（同じ列と型の組は 1 度だけ出ます）。
+**その間は、これまでどおり違う行に当たります。**この設定は 4.0 でなくします。</p>
 <h2 id="exists相関副問い合わせ"><code>EXISTS</code>（相関副問い合わせ）<a class="anchor" href="#exists相関副問い合わせ">#</a></h2>
 <p><code>Dsl.exists(...)</code> / <code>Dsl.notExists(...)</code> に副問い合わせを渡します（3.3.0 から）。</p>
 <pre class="code"><code class="lang-java"><span class="h-c">// 公開したコメントのある記事</span>
@@ -637,6 +695,7 @@ NULL と比べるなら <code>is_null()</code> を使う template を別に作�
 <strong>空の一覧も渡せません</strong>（<code>in</code> に空の一覧を渡せないのと同じ）。
 <strong>列や式などの SQL の部品も渡せません</strong>（印の場所はもう <code>?</code> なので、部品のオブジェクトがそのまま送られてしまいます）。
 列と比べるなら、印ではなくその列を置いた template を作ってください。
+<strong>列の型と合わない値も渡せません</strong>（3.4.0。<a href="#列の型と合わない値は断ります340">列の型と合わない値</a>と同じ決まりを <code>bind</code> のときに見ます）。
 <strong><code>starts_with</code> / <code>contains</code> / <code>ends_with</code> には印を置けません</strong>（値に <code>%</code> を付けて文字列にするためです）。
 <code>like(Dsl.param(&quot;q&quot;))</code> にして、<code>%</code> を付けてエスケープした値を <code>bind</code> してください。</p>
 </div>
@@ -892,6 +951,7 @@ SQL は成功し、例外も警告も出ないので、<strong>プールが枯�
 		<ul>
 			<li class="level-2"><a href="#引く">引く</a></li>
 			<li class="level-2"><a href="#条件">条件</a></li>
+			<li class="level-3"><a href="#列の型と合わない値は断ります340">列の型と合わない値は断ります（3.4.0）</a></li>
 			<li class="level-2"><a href="#exists相関副問い合わせ">EXISTS（相関副問い合わせ）</a></li>
 			<li class="level-2"><a href="#結合">結合</a></li>
 			<li class="level-3"><a href="#インデックスのヒントmysql">インデックスのヒント（MySQL）</a></li>

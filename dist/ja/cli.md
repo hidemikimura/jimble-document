@@ -34,7 +34,7 @@ export PATH="$PWD/jimble-cli/build/install/jimble/bin:$PATH"
 
 ```bash
 $ jimble version
-jimble 3.3.1-SNAPSHOT
+jimble 3.4.1-SNAPSHOT
 ```
 
 毎回書きたくなければ、`~/.zshrc` に上の `export` を足すか、リンクを張ってください。
@@ -57,7 +57,7 @@ ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
 ### 手元でビルドした jimble を使うとき
 
 `jimble new` が作る `build.gradle.kts` は、**CLI をビルドした版**を参照します。
-公開していない版（`3.3.1-SNAPSHOT` など）なら、**先にローカルへ publish**してください。
+公開していない版（`3.4.1-SNAPSHOT` など）なら、**先にローカルへ publish**してください。
 
 ```bash
 ./gradlew publishToMavenLocal
@@ -83,18 +83,21 @@ my-blog/
 	.gitignore
 	README.md
 	src/main/java/myblog/App.java
+	src/test/java/myblog/AppTest.java
 	src/main/jte/myblog/index.jte
 	conf/application.conf
 	conf/logback.xml
 	conf/migration/my_blog/001_create_note.sql.example
 	AGENTS.md
 	CLAUDE.md
+	.agents/skills/jimble-guide/SKILL.md   （Codex の入口。共通 skill を案内する）
 	.claude/skills/jimble/SKILL.md          （入口。ほかの skill への案内）
 	.claude/skills/jimble-*/SKILL.md        （Web・DB・バッチ・MQ・設定などの分野ごと）
 	.claude/jimble-skills.properties
 ```
 
 **AI への案内も置きます**（`AGENTS.md` と、それを読み込むだけの `CLAUDE.md`、`.claude/skills/` の skill）。
+Codex は `.agents/skills/jimble-guide/SKILL.md` から同じ skill を参照します。
 `.claude/jimble-skills.properties` は置いた skill の控えで、jimble の版を上げたときに
 `./gradlew jimbleSkills` が「手で直していないもの」だけを入れ替えるのに使います（[Gradle プラグイン](./gradle)）。
 

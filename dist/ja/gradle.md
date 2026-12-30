@@ -13,9 +13,9 @@
 ```kotlin
 plugins {
 	application
-	id("io.jimble.jte") version "3.3.0"
-	id("io.jimble.run") version "3.3.0"
-	id("io.jimble.db")  version "3.3.0"
+	id("io.jimble.jte") version "3.4.0"
+	id("io.jimble.run") version "3.4.0"
+	id("io.jimble.db")  version "3.4.0"
 }
 ```
 
@@ -60,9 +60,9 @@ rootProject.name = "memo"
 // build.gradle.kts
 plugins {
 	application
-	id("io.jimble.jte") version "3.3.0"   // src/main/jte を使うなら
-	id("io.jimble.run") version "3.3.0"   // ホットリロードを使うなら
-	id("io.jimble.db")  version "3.3.0"   // DB を使うなら
+	id("io.jimble.jte") version "3.4.0"   // src/main/jte を使うなら
+	id("io.jimble.run") version "3.4.0"   // ホットリロードを使うなら
+	id("io.jimble.db")  version "3.4.0"   // DB を使うなら
 }
 
 repositories {
@@ -78,7 +78,7 @@ java {
 }
 
 dependencies {
-	implementation("io.jimble:jimble-web:3.3.0")
+	implementation("io.jimble:jimble-web:3.4.0")
 
 	testImplementation(platform("org.junit:junit-bom:5.11.4"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -112,7 +112,7 @@ jimbleRun {
 >
 > ```
 > Dependency resolution is looking for a library compatible with JVM runtime version 21,
-> but 'io.jimble:jimble-web:3.3.0' is only compatible with JVM runtime version 25 or newer
+> but 'io.jimble:jimble-web:3.4.0' is only compatible with JVM runtime version 25 or newer
 > ```
 
 ## どれを依存に足すか
@@ -129,6 +129,7 @@ jimbleRun {
 | `io.jimble:jimble-mcp` | MCP サーバー | `jimble-web` |
 | `io.jimble:jimble-json` | JSON の読み書きだけ（jimble のほかを使わないとき） | なし |
 | `io.jimble:jimble-converter` | 型変換だけ（Map・Bean・record・日時のあいだ。jimble のほかを使わないとき） | なし |
+| `io.jimble:jimble-test` | テストの部品（起動・クライアント・ログイン済み・SQL の本数）。**`testImplementation` に書きます**（[テスト](./testing)） | `jimble-web` |
 | `io.jimble:jimble-otel` | OpenTelemetry へトレースを出す（**足したときだけ 0.9MB 増えます**） | `jimble-core` |
 
 **DB のドライバは要りません**（MySQL / MariaDB と PostgreSQL は `jimble-db` が持っています）。
@@ -313,6 +314,9 @@ jimbleRun {
 - **アプリ固有の決まりは skill ではなく `AGENTS.md` に書きます。**skill を直すと、次の版に揃えられなくなります
 - 揃えたら `.claude/skills/` と `.claude/jimble-skills.properties` をコミットしてください
 - `AGENTS.md` / `CLAUDE.md` は**無ければ置き、あれば触りません**（`CLAUDE.md` は `@AGENTS.md` と書いて読み込むだけ）
+- Codex の入口 `.agents/skills/jimble-guide/SKILL.md` も、無ければ置きます。共通の `.claude/skills/` を案内するだけなので、規則の写しは増えません。これもコミットしてください
+- 既存の `AGENTS.md` があるアプリは、`.claude/skills/jimble/SKILL.md` への案内と `./gradlew test jimbleCheck` の手順を追記してください。入口ファイルは `--overwrite` でも上書きしません
+- 控えには、配置した内容と更新先で期待する内容のハッシュを別々に持ちます。更新を保留した skill は、全体の版が揃っても `jimbleCheck` の J502 で継続して知らせます。差分を確認してアプリの決まりを `AGENTS.md` へ移し、必要なら `--overwrite` で揃えます
 
 ### jimbleCheck
 
@@ -327,24 +331,41 @@ jimbleRun {
 
 | 規則 | 重さ | 見るもの |
 | --- | --- | --- |
-| J101 | ERROR | `context.request().getString(...)` など（`Request` は `Data` ではない。`bodyAll()` を通す） |
+| J101 | ERROR | `context.request().getString(...)` など（`Request` は `Data` ではない。`bodyAll()` を通す）。`Request` を変数に入れたものも見る |
 | J102 | WARN | `path(...)` のブロックに `before` / `after` があるのに、ルートが1つも無い（フィルタは書いたブロックのルートにしか付かず、何にも効かない。`path("/mcp", () -> before(...))` の形） |
+| J103 | WARN | `after(...)` の中で Cookie（`cookies().put` など）やヘッダ（`setResponseHeader` など）を足している（応答を送ったあとに走るので届かず、例外はログに出るだけ）。`isSent()` を見ているものは出さない |
 | J201 | WARN | 設定の `${ENV}` に `?` が無い（環境変数が無い環境で起動時に落ちる） |
 | J202 | ERROR | `${?ENV}` の行のあとで同じキーを書き直している（環境変数が効かない） |
 | J203 | WARN | `application.conf` や本番のファイルに `cookie.secure = false`（本番も引き継ぎ、Cookie が http でも送られる。`application.local.conf` にだけ書く） |
 | J204 | WARN | `server.trust_proxy = true` なのに `server.trusted_proxies` も `server.client_ip_header` も無い（中継が2段以上だと、全員が手前の中継の IP に見える） |
 | J205 | WARN | `server.tcp_no_delay = false`（分けて書く応答が、同じ接続の 2 回目から 1 回ごとに約 40ms 遅れる。Nagle に頼りたい特別な場合だけ） |
-| J301 | ERROR | `Migration.install()` が `DBUtil.load(...)` のあと（マイグレーションが流れない） |
+| J301 | ERROR | `Migration.install()` が `DBUtil.load(...)` のあと（マイグレーションが流れない）。**呼ばれる順**で見る（同じファイルのメソッドの中も追う） |
 | J302 | ERROR | `BatchRegistry.sync` はあるのに `BatchTables.install` がどこにも無い |
-| J303 | ERROR | `BatchRegistry.sync` が `BatchRegistry.add` より前（全部のバッチが `nothing` になる） |
+| J303 | ERROR | `BatchRegistry.sync` が `BatchRegistry.add` より前（全部のバッチが `nothing` になる）。J301 と同じく、呼ばれる順で見る |
 | J304 | WARN | codegen を使っているのに、MQ の表（`mq_scheduler` など）を `codegen.exclude_tables` に書いていない |
+| J305 | ERROR | `System.exit(result.isExecuted() ? 0 : 1)`（`isExecuted()` は「走ったか」。失敗しても 0 で終わる）。変数越し・`if (result.isExecuted()) { System.exit(0); }` も見る。同じメソッドで `completed` / `error` / `canceled` のどれかを見ていれば出さない |
 | J401 | ERROR | 外側の `before(Auth::guard)` と、`Auth.REALM` のブロックの中の `Remember.restore`（覚えていても毎回 401） |
-| J402 | WARN | `Remember.forgetAll(...)` があって、同じファイルに `Auth.revoke` / `revokeOthers` が無い（ほかの端末のセッションが残る） |
-| J403 | WARN | `Lockout.waitSeconds` で読んでから `Lockout.fail` で数え、`Lockout.attempt` を使っていない（同時に送られると素通りする） |
+| J402 | WARN | `Remember.forgetAll(...)` があって、同じ流れの中で `Auth.revoke` / `revokeOthers` を呼んでいない（ほかの端末のセッションが残る） |
+| J403 | WARN | `Lockout.waitSeconds` で読んでから `Lockout.fail` で数え、同じ流れの中で `Lockout.attempt` を使っていない（同時に送られると素通りする） |
+| J404 | WARN | `RateLimits.store().consume(...)` で置き場を直に数えている（`RateLimits.tryConsume(...)` にする）。**`tryConsume` は置き場が落ちたとき通す**ので、落ちたら断りたい所はそのままが正しく、`ignore` を書く |
 | J501 | WARN | skill が使っている jimble の版のものではない（`jimbleSkills` で揃える） |
-| J601 | WARN | `error(...)` のラムダが `getMessage()` を返していて、500 と比べていない（DB の誤りや内部のパスが相手に届く） |
-| J602 | WARN | リクエストの値（`request().body〜()` か、それを入れた変数）を、許す列を並べずに `apply` / `setRow` / `valueRow` へ渡している |
-| J701 | WARN | トランザクション（`db.begin()` / `db.transaction(...)` / `TransactionException`）を使うファイルの空の `catch`（確定していないのに成功を返す） |
+| J502 | WARN | 管理対象の skill が欠落・編集済み・更新保留、または廃止された旧 skill が残っている（ファイルごとに確認する） |
+| J601 | WARN | `error(...)` のラムダが `getMessage()` を返していて、500 番台かどうかを比べていない（DB の誤りや内部のパスが相手に届く）。ログに書くだけなら出さない |
+| J602 | WARN | リクエストの値（`request().body〜()` か、それを入れた・詰め替えた変数）を、許す列を並べずに SQL ビルダーの `apply` / `setRow` / `valueRow` へ渡している |
+| J701 | WARN | トランザクションの中の SQL の失敗か、`TransactionException` を捨てる空の `catch`（確定していないのに成功を返す）。`IOException` など、SQL の失敗を受けない `catch` は出さない |
+| J702 | ERROR | `try (Tx tx = db.begin())` の中で書いているのに、`commit` / `checkpoint` / `rollback` がどこにも無い（黙って巻き戻る）。読むだけのもの・別の DB への書き込み・`tx` をほかへ渡しているものは出さない |
+| J703 | WARN | `db.begin()` を try-with-resources で受けていない（途中の `return` や例外で閉じないまま残る）。`finally` で閉じるもの・`catch` で巻き戻すもの・返すもの・ほかへ渡すもの・フィールドに持つものは出さない |
+| J704 | WARN | トランザクションの中の外部通信（JDK の `HttpClient`・`URL`、OkHttp、Apache HttpClient、Jakarta Mail、`Mailer`）。巻き戻せず、相手が遅いあいだロックを握る。確定したあとのものと、MQ の `put()` は出さない |
+| J705 | WARN | ループの1件ごとの SELECT（N+1）。**ループの変数が SELECT の引数に流れているときだけ**出す（出さないものは下） |
+| J706 | WARN | 捨てると意味が無い結果を捨てている：実行していない `SQL.update(...)` など、`RateLimits.tryConsume`・`Lockout.attempt`・検査の `errors` |
+| J707 | WARN | `Dsl.exists` / `Dsl.notExists` の副問い合わせに、外の表との結びつきが無い（1件でもあれば外の行が全部当たる）。条件を変数で渡しているもの・別名を付けた表は出さない |
+| J708 | WARN | ビルダーで引いた行を `row.getString("title")` のように列の名前の文字で読んでいる（結果は表の名前で入れ子なので、黙って `null`）。その列が引いている表にあるときだけ出す |
+
+**J705 が出さないもの**：`in(...)` でまとめて読む分割、`offset` やページングで進むもの、DB を順に回すもの、
+`forUpdate` で1件ずつロックするもの、`selectCached`、別のスレッドへ渡した仕事、`while`、ループの中の更新、
+表の名前などを SQL の文に埋めるもの、引いたら必ずループを抜けるもの。
+
+**J702・J704・J705 はテストのソースを見ません**（わざと巻き戻す後始末や、決まった数件を回すことが多いため）。
 
 **1.x の書き方で、2.0 で消えたもの・型や意味が変わったもの**も出します（どれも WARN。書き換え先は [2.0 への移行](./migrate-2)）。
 
@@ -370,6 +391,121 @@ jimbleRun {
 J8xx と J9xx は**いつも出します**。`--target=2.0` は 1.5 のころのスクリプトがそのまま動くように受け付けますが、何もしません。
 
 > [!NOTE]
-> Java は構文木にせず、コメントと文字列を除いてから読んでいます。**誤検知は、その行か前の行に
-> `// jimble-check:ignore J101` と書けば出なくなります**（設定ファイルは `# jimble-check:ignore J201`）。
+> **誤検知は、その行か前の行に `// jimble-check:ignore J101` と書けば出なくなります**
+> （設定ファイルは `# jimble-check:ignore J201`）。
+
+#### 読み方と、確かめられなかったこと
+
+3.4.0 から、J1xx・J3xx・J4xx・J6xx・J7xx は Java を**構文木と型**で見ます（JDK 付属のコンパイラを使い、依存は増やしません）。
+アプリの toolchain の JDK で別プロセスを立てるので、Gradle を動かす JDK が古くても Java 25 のソースを読めます。
+
+- **コンパイルが通らなくても動きます。**自分や隣のモジュールのコンパイルも、codegen も待ちません。
+  隣のモジュールの型は、コンパイル済みのものか、無ければソースから取ります
+- **型が分からない所は、名前だけで見ます。**分からなかったことは必ず出します（指摘が 0 件のときも）。
+  これだけではタスクは落ちません
+
+```
+[確かめられなかったこと] 1 件（型の分からない呼び出しは 2 / 310。コンパイルが通るようにするか、生成コードを作ってから流すと減る）
+    src/main/java/demo/PostController.java:41  型の分からない呼び出しが 2 件ある（名前だけで見た）
+```
+
+- 順番や流れを追うのは**同じファイルの中**だけです。**J704 と J705 だけは、同じモジュールの別のクラスも2段まで追い**、
+  呼び出し元の行に `Notice.order → Gateway.post → HttpClient.send` のような経路をつけて出します
+  （インターフェースの先・隣のモジュールの中・コンストラクタの中は追いません）
+- J8xx・J9xx は、コンパイルが通らない 1.x のコードが相手なので、型に頼らず文字の形で見ます
+
+#### アプリの決まりを足す
+
+3.4.0 から、アプリごとの大事な決まりを `build.gradle.kts` に宣言できます。AI への注意書きと違い、守らなければ落ちます。
+
+```kotlin
+jimbleCheck {
+	// tenant_id を持つ表の SELECT・UPDATE・DELETE には、tenant_id の条件が要る
+	requiredColumn("tenant") {
+		column = "tenant_id"
+		excludeTables("plan", "prefecture")   // 表の名前か、生成コードのクラス（パッケージつき）
+		excludePackages("demo.admin")         // 下のパッケージも含む
+	}
+	// 論理削除にも使える
+	requiredColumn("alive") {
+		column = "deleted_at"
+		level = "WARN"                        // 既定は "ERROR"
+	}
+	// 直接呼ばない決まりのメソッド
+	forbiddenCall("mail") {
+		method = "io.jimble.util.mail.Mailer#send"
+		message = "demo.mail.MailService.send を使う（送信の記録が残る）"
+		excludeClasses("demo.mail.MailService")
+		excludePackages("demo.batch.mail")
+	}
+}
+```
+
+付けた名前が番号になります。`[app:tenant ERROR]` と出て、抑止は `// jimble-check:ignore app:tenant` です。
+宣言はモジュールごとです。**無い列・表・クラス・メソッド・パッケージを書くと、エラーで落ちます**（綴りを間違えた規則は何も見つけないため）。
+生成コードがまだ無いときも、列を確かめられないので落ちます。
+
+> [!WARNING]
+> **これだけでテナントの分離は保証されません。**よくある書き忘れを早く見つけるためのものです。
+> 比べている値が正しいテナントのものかは見ません。下の「見ないもの」もあります。
+> テナントをまたいで見えないことのテストと合わせて使ってください。
+
+**`requiredColumn` の判断**（`post` と `comment` の両方が `tenant_id` を持つとき）
+
+| 書き方 | 判断 |
+| --- | --- |
+| `Post.tenant_id.eq(t)` と `Comment.tenant_id.eq(t)` | 通る |
+| `Post.tenant_id.eq(t)` と `Comment.tenant_id.eq(Post.tenant_id)` | 通る（条件のある表と、同じ列で結んでいる） |
+| `Post.tenant_id.eq(t)` だけで、`Comment.post_id.eq(Post.id)` で結合 | `comment` を指摘 |
+| `Comment.tenant_id.eq(Post.tenant_id)` だけ | 両方を指摘（どのテナントか決まっていない） |
+| `LEFT JOIN` の `on` に、元の表の条件 | 元の表を指摘（`on` では元の表の行は減らない） |
+| `Post.tenant_id.eq(t).or(...)` | 指摘（絞れていない）。`Dsl.anyOf(a, b).and(Post.tenant_id.eq(t))` は通る |
+
+副問い合わせと `EXISTS` の中の表も、同じように1つずつ見ます。
+変数に入れたビルダーは、**実行した所ごとに、そこまでに付いた条件**で判断します（条件を足す前に実行していれば指摘）。
+値との比較なら種類は問いません。`deleted_at` は `is_null()` でも `is_not_null()`（ごみ箱の画面）でも通り、`tenant_id.not(x)` も通ります。
+
+**確かめられないもの**は、違反と分けて出します。これだけでは落ちません。
+
+```
+[app:tenant 確かめられない] 1 件（条件を同じ文に直接書くと確かめられる。目で確かめたものは // jimble-check:ignore app:tenant で消せる）
+    src/main/java/demo/PostRepository.java:24  Post に tenant_id の条件があるか分からない（条件を変数やメソッドで組み立てていて、中が見えない）
+```
+
+- 1度だけ値を入れて書き換えていない変数と、同じモジュールの `return 条件;` だけのメソッドは、中まで追います
+- リストに足していく条件・引数で受けた条件・`where(Data)`・`apply(Data)`・分岐の中だけの条件・子のクラスが上書きしているメソッド・`eq` のほかで列と比べた条件・組み立て途中のビルダーを返すメソッドは、確かめられません
+- **必須の列の条件を同じ文に直接書けば、ほかに見えない条件があっても通ります。**そう書くのがいちばん確実です
+
+**見ないもの**
+
+- **文字列で書いた SQL**（`db.selectList("SELECT ...")`・`new FreeSQL(...)`・`SQL.sub` の外から文字で指した列）
+- `INSERT`（`INSERT` に渡す `SELECT` は見る）
+- テストのソース（`forbiddenCall` も）
+
+`forbiddenCall` は、引数の違う同じ名前のメソッドと、メソッド参照（`Mailer::send`）も見ます。
+そのクラス自身の中と、リフレクションでの呼び出しは見ません。
+
+#### 機械で読む（JSON）
+
+同じ内容を `build/reports/jimble/jimbleCheck.json` に毎回書きます（`ERROR` で落ちるときも）。
+
+```json
+{
+  "format": 1,
+  "project": ":app",
+  "jimble": "3.4.0",
+  "summary": { "error": 1, "warn": 0, "files": 42, "calls": 310, "unresolvedCalls": 2 },
+  "findings": [
+    { "rule": "J301", "level": "ERROR", "file": "src/main/java/demo/Boot.java", "line": 12, "message": "…", "fix": "…", "url": "https://jimble.io/ja/codegen.md" }
+  ],
+  "unverified": [
+    { "rule": "", "file": "src/main/java/demo/PostController.java", "line": 41, "calls": 2, "reason": "…" }
+  ],
+  "declarationErrors": []
+}
+```
+
+`file` はプロジェクトからの相対パスです。ファイルや行に依らないものは `""` と `0` になります。
+`unverified` の `rule` は、アプリの規則で確かめられなかったときだけ `app:tenant` のように入ります。`declarationErrors` は宣言の間違いです。
+`format` は、項目を消すか意味を変えるときに上げます（足すだけなら上げません）。
 

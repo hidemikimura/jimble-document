@@ -547,6 +547,7 @@ mail {
 
 sql {
 	select_alias = <span class="h-k">false</span>   <span class="h-c"># put AS `table__column` on SELECT columns; off by default since 3.0.0 (true gives the 2.x SQL)</span>
+	value_check  = <span class="h-s">"error"</span> <span class="h-c"># values that do not fit the column type (3.4.0): error throws, warn only logs (a way out right after upgrading; gone in 4.0)</span>
 }
 
 sql_cache {

@@ -50,7 +50,7 @@
 - [jimble コマンド](https://jimble.io/ja/cli.md): 入れ方と、new / migrate / codegen
 - [Gradle プラグイン](https://jimble.io/ja/gradle.md): io.jimble.db / jte / run のタスクと設定
 - [ホットリロード](https://jimble.io/ja/hot-reload.md): ./gradlew jimbleRun。直したら次のリクエストで反映される
-- [テスト](https://jimble.io/ja/testing.md): 本物のサーバーを立てて叩く。DB を使うテストは分ける
+- [テスト](https://jimble.io/ja/testing.md): 本物のサーバーを立てて叩く。ログイン済み・CSRF・SQL の本数・DB の後始末の部品
 - [設定](https://jimble.io/ja/config.md): application.conf。環境別の上書きと、秘密の渡し方
 - [サーバー設定](https://jimble.io/ja/server.md): ポート・待ち受けアドレス・上限・プロキシ・圧縮
 - [ログ](https://jimble.io/ja/log.md): Log の使い方、アクセスログ、実行 ID、メトリクス、トレース、logback の設定

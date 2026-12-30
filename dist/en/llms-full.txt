@@ -466,7 +466,7 @@ Everything registered inside `path()` gets the same `before`.
 | Registration | When it runs |
 | --- | --- |
 | `before(handler)` | Before the handler |
-| `after(handler)` | After the handler (before the response is sent) |
+| `after(handler)` | After the response is sent (too late to add cookies or headers) |
 | `error(handler)` | When an exception is thrown, or when no route matched |
 
 Throw from inside a `before` and execution stops there and goes to `error`.
@@ -1713,7 +1713,7 @@ All of them are **unchecked**. Apart from the `HttpException` subclasses, each b
 | `SqlExecuteException` | SQL failed. `getCode()` gives the code (table below) | `RuntimeException` |
 | `DuplicateKeyException` | A unique constraint was hit | `SqlExecuteException` |
 | `TransactionException` | A transaction could not be committed, begun or rolled back | `SqlExecuteException` |
-| `SqlBuildException` | The SQL cannot be built (`eq(null)` / `not(null)` and so on) | `RuntimeException` |
+| `SqlBuildException` | The SQL cannot be built (`eq(null)` / `not(null)`, `"abc"` for a numeric column, and so on) | `RuntimeException` |
 | `RedisLockException` | `RedisLock.lock(...)` could not take the lock | `RuntimeException` |
 | `DataConversionException` | A Data value is there but cannot be read (`"abc"` through `getInt`, say) | `IllegalArgumentException` |
 | `JsonParseException` | Broken JSON handed to `Data.fromJsonString` / `Dson.decodes` | `IllegalArgumentException` |
@@ -4850,6 +4850,44 @@ without parentheses as `a OR b AND c`, that is `a OR (b AND c)`).
 > **Compare with `NULL` using `is_null()` / `is_not_null()`.**
 > `eq(null)` / `not(null)` throw `SqlBuildException` while the SQL is being built, because `= NULL` matches no row.
 
+### Values that do not fit the column type are refused (3.4.0)
+
+```java
+.where(Post.id.eq("abc"))        // SqlBuildException
+.where(Post.id.eq("12"))         // fine (text that reads as a number)
+.where(Post.published.eq("true")) // SqlBuildException
+```
+
+When MySQL / MariaDB compare a numeric column with text, they read `'abc'` as **0** and `'12abc'` as **12**. Nothing fails,
+so a wrong value **quietly matched the wrong row** (on MariaDB, `DELETE ... WHERE id = '12abc'` deletes row 12).
+jimble checks the value against the type of the generated column and throws `SqlBuildException` before anything is sent.
+
+| Column type | Accepted | Refused |
+| --- | --- | --- |
+| `long` / `int` / `double` | Any number type, `Boolean`, text that reads as a number (`"12"` `" 12 "` `"+1.5"` `"1e3"`) | Empty text, `"abc"` `"12abc"` `"12,000"` `"NaN"`, full-width digits, dates, enums, `UUID`, `Data`, binary |
+| `boolean` | `Boolean`, any number type, text that reads as a number (`"1"` `"0"`) | **`"true"` `"false"`** (MySQL reads both as 0), empty text, and the same types as above |
+| `Date` | `Date`, `Timestamp`, java.time dates and date-times, date-shaped text (`"2026-12-01"` `"2026/12/01 10:00"` `"2026-12-01T10:00:00+09:00"` `"20261201"`), numbers of the same shape, 0 | `"abc"`, empty text, `"2026-12"`, `"2026-13-01"`, epoch seconds and milliseconds, a time alone, `Boolean`, enums, `UUID`, `Data`, binary |
+| `String` / `Data` | Everything | Nothing |
+
+- Checked: `eq` `not` `gt` `lt` `ge` `le` `between` (both ends) `in` `not_in` (each element). Text matching such as `like`, columns and expressions (`Dsl`), and subqueries are not checked
+- Markers in `SQL.template` are checked at `bind`
+- **Values are never converted.** What passes reaches the DB exactly as before (PostgreSQL still refuses to compare a `bigint` column with `"12"`)
+- The message names the column and the types, never the value
+
+> [!TRAP]
+> **Pass request text straight through and a non-numeric input (`?id=abc`) becomes a 500.**
+> [Validate](./validation) first, or convert with `getLong` and the like. When a search box is empty, leave the condition out.
+
+> [!NOTE]
+> **Some places are not checked:** `apply(Data)`, columns of `SQL.sub(...)`, `TemporaryColumn`, subclasses of `Column`, and the values of `UPDATE ... SET` and `INSERT`.
+> For `SET` and `INSERT`, MySQL / MariaDB in strict mode and PostgreSQL refuse the value themselves (with strict removed from `sql_mode`, a 0 is stored silently).
+> **Generated code left over from codegen 3.3.0 or earlier can refuse correct values too.** On PostgreSQL, it has `interval`, range and array types, and your own types whose name contains
+> `int` / `date` (`fingerprint`, say), as `int` or `Date` columns. Run `./gradlew codegen` again and they become `String` (domains: the underlying type), so correct values pass ([Type mapping](./codegen)).
+> **A number given to a `String` column passes too.** On MySQL `code = 12` also matches `'12abc'`, so pass it as text.
+
+If you cannot fix the callers right after upgrading, `sql.value_check = warn` logs a WARN instead of throwing (once per column and type).
+**While it is on, wrong values keep matching the wrong rows, as before.** The setting goes away in 4.0.
+
 ## `EXISTS` (correlated subqueries)
 
 Pass a subquery to `Dsl.exists(...)` / `Dsl.notExists(...)` (since 3.3.0).
@@ -5241,6 +5279,7 @@ List<Data> posts    = db.selectListCached(POSTS_IN.bind("site", siteId, "ids", i
 > **An empty list is refused as well** (just as `in` refuses one).
 > **So are SQL parts such as columns and expressions** (the marker is already a `?`, so the part object itself would be sent).
 > To compare with a column, build a template with that column in place of the marker.
+> **Nor values that do not fit the column type** (3.4.0; the [same rules](#values-that-do-not-fit-the-column-type-are-refused-340) are applied at `bind`).
 > **`starts_with` / `contains` / `ends_with` cannot take a marker** (they turn the value into a string with `%`).
 > Use `like(Dsl.param("q"))` and bind the value with the `%` added and escaped.
 
@@ -6735,23 +6774,38 @@ db {
 | DB type | Java |
 | --- | --- |
 | `bigint` | `long` |
-| `tinyint` / `bool` | **`boolean`** |
+| `tinyint` (same for `bool`) | **`boolean`** |
 | `int` / `smallint` / `mediumint` | `int` |
 | `decimal` / `float` / `double` | `double` |
 | `datetime` / `date` / `timestamp` | `java.util.Date` |
 | `varchar` / `text` and so on | `String` |
 | `json` | `Data` |
-| Everything else (`blob` / `enum` and so on) | `String` |
+| Everything else (`blob` / `enum` / `time` / `year` / `point` and so on) | `String` |
 
-On PostgreSQL these are treated the same way.
+On PostgreSQL it goes like this.
 
 | DB type | Java |
 | --- | --- |
-| `bigserial` | `long` |
-| `serial` / `smallserial` | `int` |
+| `bigint` / `bigserial` | `long` |
+| `integer` / `smallint` / `serial` / `smallserial` | `int` |
 | `numeric` / `real` / `double precision` | `double` |
 | `boolean` | `boolean` |
-| `jsonb` | `Data` |
+| `date` / `timestamp` / `timestamp with time zone` | `java.util.Date` |
+| `json` / `jsonb` | `Data` |
+| Domains (`CREATE DOMAIN`) | **Same as the underlying type** (`CREATE DOMAIN user_id AS bigint` gives `long`) |
+| Everything else (`text` / `uuid` / `time` / `interval` / `point` / ranges / arrays / your own `enum` and so on) | `String` |
+
+Width and decorations such as `unsigned` are ignored (`bigint(20) unsigned` is the same as `bigint`).
+
+> [!NOTE]
+> **Up to 3.3.0, the type was decided by whether its name contained `int` or `date`.**
+> So `interval`, `point`, `int4range`, `integer[]`, and custom types such as `fingerprint` became `int`, `daterange` became `Date`,
+> and the generated accessors threw when you read them. Domains whose names contained no such word were `String`, whatever the underlying type.
+
+> [!TRAP]
+> **On PostgreSQL, you cannot write a plain string into an `interval`, `point`, range, array or custom `enum` column.**
+> Reading works as a `String` (`1 days`, `[1,5)`, `{1,2}` and so on), but writing fails with a type mismatch error from the DB.
+> To write through the accessor, add `stringtype=unspecified` to the connection URL (a PostgreSQL driver setting that lets the DB decide the type of strings. It applies to every string on that connection).
 
 > [!TRAP]
 > **`tinyint` is `boolean` no matter what width you gave it.** If you are storing
@@ -8570,7 +8624,7 @@ export PATH="$PWD/jimble-cli/build/install/jimble/bin:$PATH"
 
 ```bash
 $ jimble version
-jimble 3.3.1-SNAPSHOT
+jimble 3.4.1-SNAPSHOT
 ```
 
 If you would rather not type that every time, add the `export` above to your
@@ -8594,7 +8648,7 @@ ln -sf "$PWD/jimble-cli/build/install/jimble/bin/jimble" /usr/local/bin/jimble
 ### Using a jimble you built yourself
 
 The `build.gradle.kts` that `jimble new` writes points at **the version the CLI
-was built from**. If that version is not published (`3.3.1-SNAPSHOT`, say),
+was built from**. If that version is not published (`3.4.1-SNAPSHOT`, say),
 **publish it locally first**.
 
 ```bash
@@ -8621,19 +8675,22 @@ my-blog/
 	.gitignore
 	README.md
 	src/main/java/myblog/App.java
+	src/test/java/myblog/AppTest.java
 	src/main/jte/myblog/index.jte
 	conf/application.conf
 	conf/logback.xml
 	conf/migration/my_blog/001_create_note.sql.example
 	AGENTS.md
 	CLAUDE.md
+	.agents/skills/jimble-guide/SKILL.md   (Codex entry; points to the common skills)
 	.claude/skills/jimble/SKILL.md          (the entry point; points to the others)
 	.claude/skills/jimble-*/SKILL.md        (one per area: web, DB, batch, MQ, config, ...)
 	.claude/jimble-skills.properties
 ```
 
 **It also places guidance for AI assistants** (`AGENTS.md`, a `CLAUDE.md` that only loads it, and the skills under
-`.claude/skills/`). `.claude/jimble-skills.properties` records what was placed, so that after you upgrade jimble,
+`.claude/skills/`). Codex uses `.agents/skills/jimble-guide/SKILL.md` to find the same skills.
+`.claude/jimble-skills.properties` records what was placed, so that after you upgrade jimble,
 `./gradlew jimbleSkills` only replaces the skills nobody edited ([Gradle plugins](./gradle)).
 
 **It does not create empty directories.** Create them when you need them.
@@ -8729,9 +8786,9 @@ There are three. **Add only the ones you need.**
 ```kotlin
 plugins {
 	application
-	id("io.jimble.jte") version "3.3.0"
-	id("io.jimble.run") version "3.3.0"
-	id("io.jimble.db")  version "3.3.0"
+	id("io.jimble.jte") version "3.4.0"
+	id("io.jimble.run") version "3.4.0"
+	id("io.jimble.db")  version "3.4.0"
 }
 ```
 
@@ -8778,9 +8835,9 @@ rootProject.name = "memo"
 // build.gradle.kts
 plugins {
 	application
-	id("io.jimble.jte") version "3.3.0"   // if you use src/main/jte
-	id("io.jimble.run") version "3.3.0"   // if you want hot reload
-	id("io.jimble.db")  version "3.3.0"   // if you use a database
+	id("io.jimble.jte") version "3.4.0"   // if you use src/main/jte
+	id("io.jimble.run") version "3.4.0"   // if you want hot reload
+	id("io.jimble.db")  version "3.4.0"   // if you use a database
 }
 
 repositories {
@@ -8796,7 +8853,7 @@ java {
 }
 
 dependencies {
-	implementation("io.jimble:jimble-web:3.3.0")
+	implementation("io.jimble:jimble-web:3.4.0")
 
 	testImplementation(platform("org.junit:junit-bom:5.11.4"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -8830,7 +8887,7 @@ jimbleRun {
 >
 > ```
 > Dependency resolution is looking for a library compatible with JVM runtime version 21,
-> but 'io.jimble:jimble-web:3.3.0' is only compatible with JVM runtime version 25 or newer
+> but 'io.jimble:jimble-web:3.4.0' is only compatible with JVM runtime version 25 or newer
 > ```
 
 ## Which artifact to depend on
@@ -8848,6 +8905,7 @@ jimbleRun {
 | `io.jimble:jimble-mcp` | The MCP server | `jimble-web` |
 | `io.jimble:jimble-json` | JSON reading and writing alone (when you use nothing else from jimble) | nothing |
 | `io.jimble:jimble-converter` | Type conversion alone (between Maps, Beans, records, date-times; when you use nothing else from jimble) | nothing |
+| `io.jimble:jimble-test` | The test kit (server, client, logged-in sessions, SQL counting). **Put it in `testImplementation`** ([Testing](./testing)) | `jimble-web` |
 | `io.jimble:jimble-otel` | Sends traces to OpenTelemetry (**adds 0.9MB, but only if you add it**) | `jimble-core` |
 
 **You do not need a JDBC driver** — `jimble-db` carries MySQL / MariaDB and PostgreSQL.
@@ -9047,6 +9105,9 @@ application's AI keeps reading the old version's explanations. **Run it after yo
 - **Put your application's own rules in `AGENTS.md`, not in the skills.** An edited skill can no longer be brought up to date
 - Commit `.claude/skills/` and `.claude/jimble-skills.properties` afterwards
 - `AGENTS.md` / `CLAUDE.md` are **placed only if missing, never touched otherwise** (`CLAUDE.md` just says `@AGENTS.md`)
+- The Codex entry, `.agents/skills/jimble-guide/SKILL.md`, is also placed if missing. It points to the common `.claude/skills/` rather than duplicating their rules. Commit this entry too
+- If the application already has an `AGENTS.md`, add a link to `.claude/skills/jimble/SKILL.md` and the verification command `./gradlew test jimbleCheck`. Existing entry files are preserved even with `--overwrite`
+- The record stores the installed hash separately from the hash expected by the update. `jimbleCheck` reports retained, missing and retired skills as J502 even when the recorded version is current. Review the changes, move application rules to `AGENTS.md`, and use `--overwrite` if appropriate
 
 ### jimbleCheck
 
@@ -9055,24 +9116,41 @@ how to fix it is left out). Any `ERROR` fails the task; `WARN` alone does not.
 
 | Rule | Level | What it looks for |
 | --- | --- | --- |
-| J101 | ERROR | `context.request().getString(...)` and friends (`Request` is not a `Data`; go through `bodyAll()`) |
+| J101 | ERROR | `context.request().getString(...)` and friends (`Request` is not a `Data`; go through `bodyAll()`). Also found when the `Request` is held in a variable |
 | J102 | WARN | A `path(...)` block with `before` / `after` but no route at all (a filter only attaches to routes in its own block, so it guards nothing; the `path("/mcp", () -> before(...))` shape) |
+| J103 | WARN | Adding a cookie (`cookies().put` …) or a header (`setResponseHeader` …) inside `after(...)` (it runs after the response has been sent, so nothing arrives and the exception is only logged). Not reported when `isSent()` is checked |
 | J201 | WARN | `${ENV}` without `?` in configuration (fails at startup wherever the variable is not set) |
 | J202 | ERROR | The same key written again after its `${?ENV}` line (the environment variable never wins) |
 | J203 | WARN | `cookie.secure = false` in `application.conf` or a production file (production inherits it and cookies go over http; write it only in `application.local.conf`) |
 | J204 | WARN | `server.trust_proxy = true` with neither `server.trusted_proxies` nor `server.client_ip_header` (with two or more hops, everyone looks like the nearer proxy's IP) |
 | J205 | WARN | `server.tcp_no_delay = false` (responses written in pieces are delayed about 40 ms each from the second request on a connection; only for the special case that relies on Nagle) |
-| J301 | ERROR | `Migration.install()` after `DBUtil.load(...)` (migrations never run) |
+| J301 | ERROR | `Migration.install()` after `DBUtil.load(...)` (migrations never run). Judged by **the order of the calls**, following methods in the same file |
 | J302 | ERROR | `BatchRegistry.sync` is used but `BatchTables.install` is called nowhere |
-| J303 | ERROR | `BatchRegistry.sync` before `BatchRegistry.add` (every batch becomes `nothing`) |
+| J303 | ERROR | `BatchRegistry.sync` before `BatchRegistry.add` (every batch becomes `nothing`). Judged by call order, like J301 |
 | J304 | WARN | codegen is in use but MQ tables (`mq_scheduler` …) are missing from `codegen.exclude_tables` |
+| J305 | ERROR | `System.exit(result.isExecuted() ? 0 : 1)` (`isExecuted()` means "it ran", so a failed batch exits with 0). Also found through a variable, and as `if (result.isExecuted()) { System.exit(0); }`. Not reported when the same method looks at `completed` / `error` / `canceled` |
 | J401 | ERROR | An outer `before(Auth::guard)` with `Remember.restore` inside an `Auth.REALM` block (401 every time despite remember-me) |
-| J402 | WARN | `Remember.forgetAll(...)` with no `Auth.revoke` / `revokeOthers` in the same file (sessions on other devices stay logged in) |
-| J403 | WARN | `Lockout.waitSeconds` read first and `Lockout.fail` counted after, without `Lockout.attempt` (concurrent requests slip through) |
+| J402 | WARN | `Remember.forgetAll(...)` with no `Auth.revoke` / `revokeOthers` in the same flow of calls (sessions on other devices stay logged in) |
+| J403 | WARN | `Lockout.waitSeconds` read first and `Lockout.fail` counted after, without `Lockout.attempt` in the same flow of calls (concurrent requests slip through) |
+| J404 | WARN | Counting on the store directly with `RateLimits.store().consume(...)` (use `RateLimits.tryConsume(...)`). **`tryConsume` lets the request through when the store is down**, so where you must refuse in that case the direct call is right: add an `ignore` |
 | J501 | WARN | The skills are not from the jimble version you use (run `jimbleSkills`) |
-| J601 | WARN | An `error(...)` lambda returns `getMessage()` without comparing against 500 (DB errors and internal paths reach the client) |
-| J602 | WARN | A request value (`request().body…()` or a variable holding one) passed to `apply` / `setRow` / `valueRow` without listing the allowed columns |
-| J701 | WARN | An empty `catch` in a file that uses transactions (`db.begin()` / `db.transaction(...)` / `TransactionException`) (reports success when nothing was committed) |
+| J502 | WARN | A managed skill is missing, modified, awaiting an update, or retired but still present; review the individual file |
+| J601 | WARN | An `error(...)` lambda returns `getMessage()` without checking for a 5xx status (DB errors and internal paths reach the client). Only writing it to a log is fine |
+| J602 | WARN | A request value (`request().body…()`, or a variable holding or copying one) passed to the SQL builders' `apply` / `setRow` / `valueRow` without listing the allowed columns |
+| J701 | WARN | An empty `catch` that discards a SQL failure inside a transaction, or a `TransactionException` (reports success when nothing was committed). A `catch` that cannot receive a SQL failure, such as `IOException`, is not reported |
+| J702 | ERROR | `try (Tx tx = db.begin())` that writes but never calls `commit` / `checkpoint` / `rollback` (silently rolled back). Read-only blocks, writes to another DB, and blocks that hand `tx` to something else, are not reported |
+| J703 | WARN | `db.begin()` not held by try-with-resources (an early `return` or an exception leaves it open). Not reported when it is closed in `finally`, rolled back in `catch`, returned, passed on, or kept in a field |
+| J704 | WARN | Talking to the outside inside a transaction (the JDK's `HttpClient` and `URL`, OkHttp, Apache HttpClient, Jakarta Mail, `Mailer`). It cannot be rolled back, and locks are held while the other side is slow. Calls after the commit, and MQ `put()`, are not reported |
+| J705 | WARN | One SELECT per loop item (N+1). Reported **only when the loop variable flows into the SELECT's arguments** (exceptions below) |
+| J706 | WARN | Discarding a result that is pointless to discard: an `SQL.update(...)` that is never executed, `RateLimits.tryConsume`, `Lockout.attempt`, the validation `errors` |
+| J707 | WARN | A `Dsl.exists` / `Dsl.notExists` subquery with no link to the outer table (one matching row makes every outer row match). Conditions passed in variables, and aliased tables, are not reported |
+| J708 | WARN | Reading a row fetched with the builder by column name, as in `row.getString("title")` (results are nested by table name, so it is silently `null`). Reported only when a table in the query has that column |
+
+**What J705 does not report**: chunks read with `in(...)`, loops that advance with `offset` or paging, going through several databases,
+locking rows one by one with `forUpdate`, `selectCached`, work handed to another thread, `while`, updates in a loop,
+SQL text built from the loop variable (such as a table name), and loops that always exit after the SELECT.
+
+**J702, J704 and J705 skip test sources** (tests often roll back on purpose, or loop over a fixed handful of items).
 
 It also lists **1.x code that 2.0 removed, or whose type or meaning 2.0 changed** (all WARN; the rewrites are in [Moving to 2.0](./migrate-2)).
 
@@ -9098,8 +9176,127 @@ It also lists **1.x code that 2.0 removed, or whose type or meaning 2.0 changed*
 J8xx and J9xx are **always listed**. `--target=2.0` is still accepted so scripts from the 1.5 days keep working, but it does nothing.
 
 > [!NOTE]
-> Java is not parsed into a syntax tree; comments and strings are blanked out first. **Silence a false positive
-> with `// jimble-check:ignore J101` on that line or the one above** (`# jimble-check:ignore J201` in configuration).
+> **Silence a false positive with `// jimble-check:ignore J101` on that line or the one above**
+> (`# jimble-check:ignore J201` in configuration).
+
+#### How it reads Java, and what it could not verify
+
+From 3.4.0, J1xx, J3xx, J4xx, J6xx and J7xx look at the **syntax tree and types** (using the compiler that ships with the JDK; no new dependency).
+The check runs in a separate process on your app's toolchain JDK, so it reads Java 25 source even when Gradle itself runs on an older JDK.
+
+- **It works on code that does not compile.** It does not wait for your own module, for neighbouring modules or for codegen.
+  Types from a neighbouring module come from its compiled classes, or from its source when there are none
+- **Where a type is unknown, it goes by names alone**, and it always says so (even with zero findings).
+  That alone does not fail the task
+
+```
+[確かめられなかったこと] 1 件（型の分からない呼び出しは 2 / 310。コンパイルが通るようにするか、生成コードを作ってから流すと減る）
+    src/main/java/demo/PostController.java:41  型の分からない呼び出しが 2 件ある（名前だけで見た）
+```
+
+(What could not be verified: 1 item. 2 of 310 calls have an unknown type. The number drops once the code compiles or the generated code exists.)
+
+- Call order is followed **within one file** only. **J704 and J705 alone also follow other classes in the same module, up to two classes away**,
+  and report on the caller's line with the route, such as `Notice.order → Gateway.post → HttpClient.send`
+  (not through interfaces, into neighbouring modules, or into constructors)
+- J8xx and J9xx target 1.x code that does not compile, so they match the text and do not rely on types
+
+#### Adding your app's own rules
+
+From 3.4.0 you can declare your app's important conventions in `build.gradle.kts`. Unlike a note to an AI, breaking one fails the task.
+
+```kotlin
+jimbleCheck {
+	// SELECT, UPDATE and DELETE on tables that have tenant_id need a condition on tenant_id
+	requiredColumn("tenant") {
+		column = "tenant_id"
+		excludeTables("plan", "prefecture")   // table names, or generated classes with their package
+		excludePackages("demo.admin")         // includes the packages below it
+	}
+	// works for soft deletion too
+	requiredColumn("alive") {
+		column = "deleted_at"
+		level = "WARN"                        // the default is "ERROR"
+	}
+	// a method that must not be called directly
+	forbiddenCall("mail") {
+		method = "io.jimble.util.mail.Mailer#send"
+		message = "Use demo.mail.MailService.send (it keeps a record)"
+		excludeClasses("demo.mail.MailService")
+		excludePackages("demo.batch.mail")
+	}
+}
+```
+
+The name you give becomes the rule id: findings read `[app:tenant ERROR]`, and `// jimble-check:ignore app:tenant` suppresses one.
+Declarations are per module. **A column, table, class, method or package that does not exist is an error** (a misspelled rule would find nothing).
+The task also fails when the generated code does not exist yet, because the column cannot be checked.
+
+> [!WARNING]
+> **This alone does not guarantee tenant isolation.** It catches common omissions early.
+> It does not check that the value you compare with belongs to the right tenant, and there are things it does not look at (below).
+> Use it together with tests that prove one tenant cannot see another's data.
+
+**How `requiredColumn` decides** (when both `post` and `comment` have `tenant_id`)
+
+| Written as | Result |
+| --- | --- |
+| `Post.tenant_id.eq(t)` and `Comment.tenant_id.eq(t)` | passes |
+| `Post.tenant_id.eq(t)` and `Comment.tenant_id.eq(Post.tenant_id)` | passes (joined on the same column to a restricted table) |
+| only `Post.tenant_id.eq(t)`, joined with `Comment.post_id.eq(Post.id)` | reports `comment` |
+| only `Comment.tenant_id.eq(Post.tenant_id)` | reports both (no tenant has been chosen) |
+| a condition on the base table in the `on` of a `LEFT JOIN` | reports the base table (`on` does not remove its rows) |
+| `Post.tenant_id.eq(t).or(...)` | reported (not restricted). `Dsl.anyOf(a, b).and(Post.tenant_id.eq(t))` passes |
+
+Tables inside subqueries and `EXISTS` are checked one by one in the same way.
+A builder held in a variable is judged **at each place it runs, using the conditions added up to that point** (running it before adding the condition is reported).
+Any comparison with a value counts. For `deleted_at`, both `is_null()` and `is_not_null()` (a trash screen) pass; `tenant_id.not(x)` passes too.
+
+**What cannot be verified** is listed separately from violations and does not fail the task by itself.
+
+```
+[app:tenant 確かめられない] 1 件（条件を同じ文に直接書くと確かめられる。目で確かめたものは // jimble-check:ignore app:tenant で消せる）
+    src/main/java/demo/PostRepository.java:24  Post に tenant_id の条件があるか分からない（条件を変数やメソッドで組み立てていて、中が見えない）
+```
+
+(Cannot be verified: 1 item. The condition is built through a variable or a method whose contents are not visible.)
+
+- Variables assigned once and not modified, and methods in the same module that are only `return condition;`, are followed
+- Conditions added to a list, received as a parameter, passed as `where(Data)` or `apply(Data)`, added only inside a branch, methods that a subclass overrides, comparisons with another column other than `eq`, and methods that return a half-built builder cannot be verified
+- **Write the required condition directly in the statement and it passes, even with other conditions that are not visible.** That is the surest form
+
+**What it does not look at**
+
+- **SQL written as a string** (`db.selectList("SELECT ...")`, `new FreeSQL(...)`, columns of a `SQL.sub` named by a string)
+- `INSERT` (a `SELECT` given to an `INSERT` is checked)
+- Test sources (also for `forbiddenCall`)
+
+`forbiddenCall` covers every overload of the method and method references (`Mailer::send`).
+It does not look inside the class itself, nor at reflective calls.
+
+#### Machine-readable output (JSON)
+
+The same content is written to `build/reports/jimble/jimbleCheck.json` on every run, including runs that fail on an `ERROR`.
+
+```json
+{
+  "format": 1,
+  "project": ":app",
+  "jimble": "3.4.0",
+  "summary": { "error": 1, "warn": 0, "files": 42, "calls": 310, "unresolvedCalls": 2 },
+  "findings": [
+    { "rule": "J301", "level": "ERROR", "file": "src/main/java/demo/Boot.java", "line": 12, "message": "…", "fix": "…", "url": "https://jimble.io/ja/codegen.md" }
+  ],
+  "unverified": [
+    { "rule": "", "file": "src/main/java/demo/PostController.java", "line": 41, "calls": 2, "reason": "…" }
+  ],
+  "declarationErrors": []
+}
+```
+
+`file` is relative to the project. Entries not tied to a file or a line have `""` and `0`.
+`rule` in `unverified` is set (such as `app:tenant`) only for your app's own rules. `declarationErrors` lists mistakes in the declarations.
+`format` goes up when a field is removed or changes meaning (not when one is added).
 
 
 
@@ -9273,97 +9470,166 @@ The full property list is in [the Gradle plugins](./gradle).
 
 # Testing
 
-jimble has **no test-only module and no test annotations.**
-You write tests with JUnit 5 and `java.net.http.HttpClient`, and nothing else.
+**Use the test kit, `jimble-test`** (since 3.4.0). It starts a real server on a free
+port, so you check routing, filters, error handling and `Content-Type` end to end.
+There are no annotations, and it does not depend on JUnit.
 
-That is the whole toolbox.
+> [!NOTE]
+> **There is no `jimble-test` up to 3.3.0.** Use the same version as `jimble-web`.
+> To try main, publish the framework to your local Maven
+> repository and use the version in `gradle/libs.versions.toml` for both `jimble-web` and `jimble-test` (see [CLI](./cli)).
+
+```kotlin
+dependencies {
+	testImplementation("io.jimble:jimble-test:3.4.0")   // same version as jimble-web
+
+	testImplementation(platform("org.junit:junit-bom:6.1.3"))
+	testImplementation("org.junit.jupiter:junit-jupiter")
+	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.withType<Test>().configureEach {
+	useJUnitPlatform()
+}
+```
+
+> [!TRAP]
+> **Always `testImplementation`, never `implementation`.**
+> The kit can log someone in without a password.
+> No other jimble module depends on it.
 
 | What to do | What to use |
 | --- | --- |
-| Start a server | `JimbleServer.start(app, 0)` (**port 0 takes whatever is free**) |
-| Stop it | `server.stop()` |
-| Send HTTP | the JDK's `HttpClient` |
-| Swap in configuration | `Conf.replace(config)` / `Conf.reload()` |
-| Use the DB | `DBUtil.load(...)` / `Migration.install()` / `DBUtil.stop()` |
+| Start and stop a server | `TestServer.start(app)` / `close()` |
+| Hit it | `server.client()` → `get` / `postForm` / `postJson` / `send` |
+| Read the CSRF token | `client.csrfFrom("/page")` |
+| Start logged in | `client.loginAs(principal)` / `loginAs(principal, realm)` |
+| Check the number of SQL statements | `SqlCount.atMost(3, () -> ...)` |
+| Empty tables | `TestDb.named("app_test", db).truncate("post")` |
+| Swap in configuration | `TestConf.with("...")` |
+
+`io.jimble.test` is a **preview**. We are still settling its shape, so it is outside the
+[compatibility promise](./versioning).
 
 ## Start it, hit it
 
-**This is the basic shape.** Helidon really starts, so you check routing,
-filters, error handling and `Content-Type` end to end.
-
 ```java
+@AutoClose                        // テストのクラスが終わると止まる（JUnit 5.11 以降）
+static TestServer server;
+
 @BeforeAll
-static void startServer () {
-
-	server = JimbleServer.start(new SampleApp(), 0);
-	client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-
+static void start () {
+	server = TestServer.start(new App());
 }
 
-@AfterAll
-static void stopServer () {
+@Test
+void hello () {
 
-	if (server != null) {
-		server.stop();
-	}
+	TestResponse res = server.client().get("/hello");
 
-}
-
-/**
- * リクエストを送る
- */
-private static HttpResponse<String> request (String method, String path) throws Exception {
-
-	HttpRequest request = HttpRequest.newBuilder()
-		.uri(URI.create("http://127.0.0.1:" + server.port() + path))
-		.method(method, HttpRequest.BodyPublishers.noBody())
-		.timeout(Duration.ofSeconds(10))
-		.build();
-
-	return client.send(request, HttpResponse.BodyHandlers.ofString());
+	assertEquals(200, res.status(), res::toString);   // 落ちたら、返ってきた本文が見える
+	assertEquals("hello", res.body());
 
 }
 ```
 
-Passing `0` for the port is the point. Fix the port and
-**it fails only when another test happens to run at the same time.**
+- **Redirects are not followed.** You see the 302 and `res.location()` as they are
+- **Every `server.client()` is a separate browser.** For two users, make two clients
+- Cookies are carried even with `cookie.secure = true`
+- For `PUT`, `DELETE` and the rest: `client.send("DELETE", "/posts/1")`,
+  `client.send("PUT", "/posts/1", "application/json", "{...}")`
+- For `Authorization` and the like: `client.header("Authorization", "Bearer ...")`
+  (sent with every request from then on)
+
+> [!NOTE]
+> **Only one can be up at a time.** If the previous one is still open,
+> `TestServer.start` throws and attaches the place that started it as the cause, so a
+> forgotten `close()` does not turn into a puzzling failure somewhere else.
+> It also refuses to start when the environment is `production`.
+
+## Forms and CSRF
+
+```java
+TestClient client = server.client();     // 呼ぶたびに別のブラウザ（Cookie を共有しない）
+
+client.csrfFrom("/requests/new");        // 画面を開き、hidden の csrf_token を読む
+
+TestResponse res = client.postForm("/requests", "kind", "travel", "items[0][name]", "新幹線");
+
+assertEquals(201, res.status(), res::toString);
+assertEquals("travel", res.json().getString("kind"));
+```
+
+**The token is never added on its own.** Until you call `csrfFrom`, a POST to an
+application with CSRF protection is a 403. Adding it automatically would hide a page
+that forgot its hidden field.
+It reads `<input name="csrf_token">` or `<meta name="csrf-token">` and sends the
+`X-CSRF-Token` header. If your application hands the token out as JSON, pass it with
+`client.csrfToken(value)`.
+
+## Starting logged in
+
+```java
+TestClient member = server.client().loginAs(Principal.of(1, "申請 太郎", "member"));
+
+assertEquals("申請 太郎", member.get("/me").body());
+assertEquals(403, member.get("/approvals").status());      // 役割が足りない
+
+// ログインの種別（Auth.REALM）があるなら2つ目に渡す
+TestClient operator = server.client().loginAs(Principal.of(9, "運用", ""), "operator");
+
+assertEquals(200, operator.get("/admin").status());
+```
+
+This skips the login page and calls `Auth.login` on the test's side, which creates a
+real session. **There is no "test entrance" in jimble itself.** Roles, realms, logout
+and revocation all work as they do in production.
+
+- **Neither the password nor the user's existence is checked.** If the page needs a row,
+  insert it first
+- The user counts as having just typed the password, so `Auth.FULL_AUTH` routes pass
+- With `session.store = none` it throws rather than leaving you silently logged out.
+  Use `db` / `redis` / `cookie` in the test configuration
+- **Do not use it to test the login itself.** `postForm` to the login page instead
+- It forgets the CSRF token, so call `csrfFrom` after `loginAs`
+
+## Checking the number of SQL statements (N+1)
 
 ```java
 @Test
-void hello () throws Exception {
-	assertEquals("hello", request("GET", "/hello").body());
+@DisplayName("1ページの件数を増やしても SQL の本数は増えない（N+1 になっていない）")
+void listDoesNotRunQueriesPerRow () {
+
+	// 一覧と総件数の2本
+	TestResponse response = SqlCount.atMost(2, () -> client.get("/requests?per=60"));
+
+	assertEquals(SEEDED, response.json().getDataList("items").size());
+
 }
 ```
 
-> [!TIP]
-> Give the `HttpClient` a `CookieManager` and session, CSRF and flash all work.
-> To assert on a redirect, set `followRedirects(HttpClient.Redirect.NEVER)`
-> (the default follows it, and you never see the 302).
+Go over the limit and it fails with the statements that ran, most frequent first.
 
-## Hitting the router without HTTP
-
-You can call `Dispatcher` directly, without starting a server. It is faster, and
-in exchange you check nothing on the Helidon side (streamed sends, compression).
-
-```java
-private Fakes.FakeResponseSink dispatch (JimbleApp app, String method, String rawPath) {
-
-	Dispatcher dispatcher = new Dispatcher(app);
-	Fakes.FakeRequestSource source = new Fakes.FakeRequestSource(method, rawPath);
-	Fakes.FakeResponseSink sink = new Fakes.FakeResponseSink();
-
-	try (WebContext context = new WebContext(source, sink)) {
-		dispatcher.dispatch(context);
-		return sink;
-	}
+```
+SQL が 21 本流れました（上限 2 本）
+  20 回: SELECT * FROM staff WHERE id = ?
+  1 回: SELECT * FROM request ORDER BY id DESC LIMIT 20
 ```
 
+(That reads "21 statements ran, the limit is 2", then "20 times" and "once".)
+
+**Count with several rows in place.** With a single row, an N+1 does not show.
+To compare counts, or to count one table only, `SqlCount.capture(() -> ...)` returns the
+statements that ran.
+
 > [!WARN]
-> `Fakes` — `FakeRequestSource` / `FakeResponseSink` in the code above —
-> **lives inside jimble's own tests and is not published.**
-> To do the same from your application, implement `RequestSource` / `ResponseSink`
-> yourself.
-> That rarely pays for the effort, so **start with "Start it, hit it" above.**
+> - **It counts the whole process.** Statements from parallel tests or a scheduler are mixed in
+> - Statements jimble runs for DB sessions and revocation are included.
+>   **The first use also includes creating jimble's own tables**, so hit it once before counting
+> - Failed statements and `COMMIT` are not counted. A batch counts once per round trip
+> - Bound values never appear (you see `?`). **Values written into the SQL string itself do**
+> - It borrows the tracing hook, so it throws while `Tracing.use(...)` is in effect.
+>   Call `Tracing.off()` in tests
 
 ## Tests that use the DB
 
@@ -9426,20 +9692,21 @@ static void startServer () {
 
 	Conf.reload();
 
-	/*
-	 * <b>本番の入口と同じものを呼ぶ。</b>
-	 * ここでテストだけの用意を書くと、入口が変わったときに<b>テストだけ通る</b>。
-	 */
+	// 本番の入口と同じものを呼ぶ（Migration.install と DBUtil.load が入っている）
 	Bootstrap.load();
 
-	// ポート 0 で空いているところを使う。他のテストと衝突しない
-	server = JimbleServer.start(new BlogApp(), 0);
+	server = TestServer.start(new FormsApp());
 
-	client = HttpClient.newBuilder()
-		.connectTimeout(Duration.ofSeconds(5))
-		.cookieHandler(new CookieManager())
-		.followRedirects(HttpClient.Redirect.NEVER)
-		.build();
+}
+
+@AfterAll
+static void stopServer () {
+
+	if (server != null) {
+		server.close();
+	}
+
+	DBUtil.stop();
 
 }
 ```
@@ -9450,10 +9717,27 @@ The order is fixed.
    the configuration is read, so read it again
 2. `Migration.install()` — create the tables
 3. `DBUtil.load(...)` — connect
-4. `JimbleServer.start(app, 0)`
+4. `TestServer.start(app)`
 
-Cleanup is `DBUtil.stop()` in `@AfterAll`, and `TRUNCATE TABLE ...` before each
-test.
+**Close the server, then call `DBUtil.stop()`.** `@AutoClose` runs after `@AfterAll`, so
+in DB tests put both in `@AfterAll`.
+
+### Emptying tables
+
+```java
+@BeforeEach
+void clean () {
+	TestDb.named("app_test", AppDb.db()).truncate("post_comment", "post");
+}
+```
+
+**The database name is required.** It is compared with the name the connection itself
+reports, and one character of difference means an exception instead of deleted rows.
+It also refuses to run in `production` and `staging`. Sequences start over.
+
+- PostgreSQL empties them in one statement, so foreign keys among the tables you pass are fine
+- MySQL refuses to `TRUNCATE` a table referenced by a foreign key. `DELETE` from that one
+- It never empties tables you did not pass (no `CASCADE`)
 
 > [!TRAP]
 > **There is no per-test automatic rollback.**
@@ -9470,17 +9754,51 @@ test.
 ## Swapping in configuration
 
 ```java
-// layer over the existing configuration (this is the usual one)
-Conf.replace(ConfigFactory
-	.parseString("upload.max_file_size = 10")
-	.withFallback(Conf.conf().config()));
+try (TestConf _ = TestConf.with("upload.max_file_size = 10")) {
+	assertEquals(10, Conf.conf().getInt("upload.max_file_size"));
+}
+// 抜けたら戻っている（例外で抜けても）
 ```
 
-> [!TRAP]
-> `Conf.replace` is **global, and there is no way back.**
-> A test that swaps configuration in has to call `Conf.reload()` in `@AfterEach`.
-> Forget it and **only the tests that run after it fail** — and which ones those
-> are changes with the execution order.
+It layers over the current configuration and puts it back on the way out. It nests.
+Closing in the wrong order, or calling `Conf.reload()` in between, throws at `close()`.
+
+> [!WARN]
+> **It affects the whole process**, parallel tests included.
+> Settings that are **read once at startup** — the port, the connection pool, the session
+> store — do not change once the server is up.
+
+`Conf.replace(config)` on its own has no way back. If you use it, call `Conf.reload()` in
+`@AfterEach`.
+
+## Without the kit
+
+`JimbleServer.start(app, 0)` (**port 0 takes whatever is free**) and the JDK's
+`HttpClient` work too. Use them to run two servers at once, send `multipart`, or connect
+a WebSocket.
+
+You can also call `Dispatcher` directly, without starting a server. It is faster, and
+in exchange you check nothing on the Helidon side (streamed sends, compression).
+
+```java
+private Fakes.FakeResponseSink dispatch (JimbleApp app, String method, String rawPath) {
+
+	Dispatcher dispatcher = new Dispatcher(app);
+	Fakes.FakeRequestSource source = new Fakes.FakeRequestSource(method, rawPath);
+	Fakes.FakeResponseSink sink = new Fakes.FakeResponseSink();
+
+	try (WebContext context = new WebContext(source, sink)) {
+		dispatcher.dispatch(context);
+		return sink;
+	}
+```
+
+> [!WARN]
+> `Fakes` — `FakeRequestSource` / `FakeResponseSink` in the code above —
+> **lives inside jimble's own tests and is not published** (nor is it in `jimble-test`).
+> To do the same from your application, implement `RequestSource` / `ResponseSink`
+> yourself.
+> That rarely pays for the effort, so **start with "Start it, hit it" above.**
 
 ## Running jimble's own tests
 
@@ -9518,11 +9836,6 @@ The samples under `examples/` read different names: **`JIMBLE_SAMPLE_DB_*` / `JI
 > The samples used to read `JIMBLE_TEST_*` too, so setting these variables sent
 > <b>the samples' migrations into `jimble_test`</b>, mixing up the history and
 > <b>failing jimble's own migration tests</b> — in a way that looks like a framework bug.
-
-> [!NOTE]
-> The skeleton `jimble new` creates does not carry the test scaffolding yet
-> (the JUnit dependency and `dbTest`).
-> Add it by hand, as above.
 
 
 
@@ -9894,6 +10207,7 @@ mail {
 
 sql {
 	select_alias = false   # put AS `table__column` on SELECT columns; off by default since 3.0.0 (true gives the 2.x SQL)
+	value_check  = "error" # values that do not fit the column type (3.4.0): error throws, warn only logs (a way out right after upgrading; gone in 4.0)
 }
 
 sql_cache {
@@ -10305,6 +10619,10 @@ server { host = "127.0.0.1" }
 | A connection doing nothing | `server.idle_timeout` (60 seconds) | closed |
 
 `server.max_request_size` is also the limit on bodies read into memory, such as JSON, forms and text (the same value is passed to the HTTP server Helidon as `max-buffered-entity-size`; since 3.0.4).
+
+When a body exceeds the limit, the server returns 413 and then **reads and discards what the client is still sending before closing the connection** (since 3.4.0).
+Closing with unread data resets the connection, and a client that reads the response only after sending the whole body would never see the 413.
+The server waits until the client closes, nothing arrives for 2 seconds, or 30 seconds pass in total. A client that keeps sending longer than that may not receive the 413.
 
 Uploads have a separate limit of their own ([File upload](./upload)).
 
@@ -12133,7 +12451,7 @@ What jimble gives you lives on the pages for each topic.
 
 # Versions and compatibility
 
-## We are on 1.0
+## Compatibility policy since 1.0
 
 **Breaking a public API is preceded by a deprecation period of at least one minor.**
 jimble follows [Semantic Versioning](https://semver.org/) at its word.
@@ -12167,7 +12485,7 @@ jimble follows [Semantic Versioning](https://semver.org/) at its word.
 | --- | --- |
 | **Public API** | What you touch when writing an application: `io.jimble.db`, `io.jimble.web.server`, `io.jimble.util.data` and so on |
 | **Internal** | What only exists inside an entry-point class: `io.jimble.db.internal.sql.query.*` (inside `SQL`), `io.jimble.util.internal.json.encoder` (inside `Dson`) and so on |
-| **Preview** | **Tracks an outside specification, so the promise below does not cover it.** Right now that is only `io.jimble.mcp.*` |
+| **Preview** | **The promise below does not cover it.** Either it tracks an outside specification (`io.jimble.mcp.*`), or we are still settling its shape (`io.jimble.test`) |
 
 The full list is in
 [`docs/api-packages.txt`](https://github.com/hidemikimura/jimble/blob/main/docs/api-packages.txt).
@@ -12213,6 +12531,11 @@ revision string, with no warning.
 If you use `io.jimble.mcp.*`, **read the
 [CHANGELOG](https://github.com/hidemikimura/jimble/blob/main/CHANGELOG.md) before
 upgrading**. Breaks are always written there.
+
+**`io.jimble.test` ([the test kit](./testing)) is outside the promise too**, for a
+different reason: **we are still settling its shape** by watching how it is used. Once
+it settles it moves into the public API. It only ever appears in test code, so a break
+never touches production code. Changes are written in the CHANGELOG.
 
 ## When the signature is the same but the result changes
 

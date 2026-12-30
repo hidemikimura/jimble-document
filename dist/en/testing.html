@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Testing - jimble</title>
-<meta name="description" content="Start a real server and hit it. Keep the DB tests separate">
+<meta name="description" content="Start a real server and hit it. Helpers for logged-in sessions, CSRF, SQL counts and DB cleanup">
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMxYjFmMjQiLz48dGV4dCB4PSIzMiIgeT0iNDUiIGZvbnQtZmFtaWx5PSJIZWx2ZXRpY2EsQXJpYWwsc2Fucy1zZXJpZiIgZm9udC1zaXplPSI0MCIgZm9udC13ZWlnaHQ9IjcwMCIgZmlsbD0iI2ZmZmZmZiIgdGV4dC1hbmNob3I9Im1pZGRsZSI+ajwvdGV4dD48L3N2Zz4=">
 <link rel="stylesheet" href="../static/site.css">
 </head>
@@ -224,9 +224,31 @@
 	<main id="main">
 		<article>
 			<h1 id="testing">Testing<a class="anchor" href="#testing">#</a></h1>
-<p>jimble has <strong>no test-only module and no test annotations.</strong>
-You write tests with JUnit 5 and <code>java.net.http.HttpClient</code>, and nothing else.</p>
-<p>That is the whole toolbox.</p>
+<p><strong>Use the test kit, <code>jimble-test</code></strong> (since 3.4.0). It starts a real server on a free
+port, so you check routing, filters, error handling and <code>Content-Type</code> end to end.
+There are no annotations, and it does not depend on JUnit.</p>
+<div class="callout callout-note"><p class="callout-title">Note</p>
+<p><strong>There is no <code>jimble-test</code> up to 3.3.0.</strong> Use the same version as <code>jimble-web</code>.
+To try main, publish the framework to your local Maven
+repository and use the version in <code>gradle/libs.versions.toml</code> for both <code>jimble-web</code> and <code>jimble-test</code> (see <a href="./cli">CLI</a>).</p>
+</div>
+<pre class="code"><code class="lang-kotlin"><span class="h-k">dependencies</span> {
+	testImplementation(<span class="h-s">"io.jimble:jimble-test:3.4.0"</span>)   <span class="h-c">// same version as jimble-web</span>
+
+	testImplementation(platform(<span class="h-s">"org.junit:junit-bom:6.1.3"</span>))
+	testImplementation(<span class="h-s">"org.junit.jupiter:junit-jupiter"</span>)
+	testRuntimeOnly(<span class="h-s">"org.junit.platform:junit-platform-launcher"</span>)
+}
+
+<span class="h-k">tasks</span>.withType&lt;Test&gt;().configureEach {
+	useJUnitPlatform()
+}
+</code></pre>
+<div class="callout callout-trap"><p class="callout-title">Trap</p>
+<p><strong>Always <code>testImplementation</code>, never <code>implementation</code>.</strong>
+The kit can log someone in without a password.
+No other jimble module depends on it.</p>
+</div>
 <table>
 <thead>
 <tr>
@@ -236,92 +258,137 @@ You write tests with JUnit 5 and <code>java.net.http.HttpClient</code>, and noth
 </thead>
 <tbody>
 <tr>
-<td>Start a server</td>
-<td><code>JimbleServer.start(app, 0)</code> (<strong>port 0 takes whatever is free</strong>)</td>
+<td>Start and stop a server</td>
+<td><code>TestServer.start(app)</code> / <code>close()</code></td>
 </tr>
 <tr>
-<td>Stop it</td>
-<td><code>server.stop()</code></td>
+<td>Hit it</td>
+<td><code>server.client()</code> → <code>get</code> / <code>postForm</code> / <code>postJson</code> / <code>send</code></td>
 </tr>
 <tr>
-<td>Send HTTP</td>
-<td>the JDK's <code>HttpClient</code></td>
+<td>Read the CSRF token</td>
+<td><code>client.csrfFrom(&quot;/page&quot;)</code></td>
+</tr>
+<tr>
+<td>Start logged in</td>
+<td><code>client.loginAs(principal)</code> / <code>loginAs(principal, realm)</code></td>
+</tr>
+<tr>
+<td>Check the number of SQL statements</td>
+<td><code>SqlCount.atMost(3, () -&gt; ...)</code></td>
+</tr>
+<tr>
+<td>Empty tables</td>
+<td><code>TestDb.named(&quot;app_test&quot;, db).truncate(&quot;post&quot;)</code></td>
 </tr>
 <tr>
 <td>Swap in configuration</td>
-<td><code>Conf.replace(config)</code> / <code>Conf.reload()</code></td>
-</tr>
-<tr>
-<td>Use the DB</td>
-<td><code>DBUtil.load(...)</code> / <code>Migration.install()</code> / <code>DBUtil.stop()</code></td>
+<td><code>TestConf.with(&quot;...&quot;)</code></td>
 </tr>
 </tbody>
 </table>
+<p><code>io.jimble.test</code> is a <strong>preview</strong>. We are still settling its shape, so it is outside the
+<a href="./versioning">compatibility promise</a>.</p>
 <h2 id="start-it-hit-it">Start it, hit it<a class="anchor" href="#start-it-hit-it">#</a></h2>
-<p><strong>This is the basic shape.</strong> Helidon really starts, so you check routing,
-filters, error handling and <code>Content-Type</code> end to end.</p>
-<pre class="code"><code class="lang-java"><span class="h-a">@BeforeAll</span>
-<span class="h-k">static</span> <span class="h-k">void</span> startServer () {
+<pre class="code"><code class="lang-java"><span class="h-a">@AutoClose</span>                        <span class="h-c">// テストのクラスが終わると止まる（JUnit 5.11 以降）</span>
+<span class="h-k">static</span> TestServer server;
 
-	server = JimbleServer.start(<span class="h-k">new</span> SampleApp(), <span class="h-n">0</span>);
-	client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(<span class="h-n">5</span>)).build();
-
+<span class="h-a">@BeforeAll</span>
+<span class="h-k">static</span> <span class="h-k">void</span> start () {
+	server = TestServer.start(<span class="h-k">new</span> App());
 }
 
-<span class="h-a">@AfterAll</span>
-<span class="h-k">static</span> <span class="h-k">void</span> stopServer () {
+<span class="h-a">@Test</span>
+<span class="h-k">void</span> hello () {
 
-	<span class="h-k">if</span> (server != <span class="h-k">null</span>) {
-		server.stop();
-	}
+	TestResponse res = server.client().get(<span class="h-s">"/hello"</span>);
 
-}
-
-<span class="h-c">/**
- * リクエストを送る
- */</span>
-<span class="h-k">private</span> <span class="h-k">static</span> HttpResponse&lt;String&gt; request (String method, String path) <span class="h-k">throws</span> Exception {
-
-	HttpRequest request = HttpRequest.newBuilder()
-		.uri(URI.create(<span class="h-s">"http://127.0.0.1:"</span> + server.port() + path))
-		.method(method, HttpRequest.BodyPublishers.noBody())
-		.timeout(Duration.ofSeconds(<span class="h-n">10</span>))
-		.build();
-
-	<span class="h-k">return</span> client.send(request, HttpResponse.BodyHandlers.ofString());
+	assertEquals(<span class="h-n">200</span>, res.status(), res::toString);   <span class="h-c">// 落ちたら、返ってきた本文が見える</span>
+	assertEquals(<span class="h-s">"hello"</span>, res.body());
 
 }</code></pre>
-<p>Passing <code>0</code> for the port is the point. Fix the port and
-<strong>it fails only when another test happens to run at the same time.</strong></p>
-<pre class="code"><code class="lang-java"><span class="h-a">@Test</span>
-<span class="h-k">void</span> hello () <span class="h-k">throws</span> Exception {
-	assertEquals(<span class="h-s">"hello"</span>, request(<span class="h-s">"GET"</span>, <span class="h-s">"/hello"</span>).body());
-}
-</code></pre>
-<div class="callout callout-tip"><p class="callout-title">Tip</p>
-<p>Give the <code>HttpClient</code> a <code>CookieManager</code> and session, CSRF and flash all work.
-To assert on a redirect, set <code>followRedirects(HttpClient.Redirect.NEVER)</code>
-(the default follows it, and you never see the 302).</p>
+<ul>
+<li><strong>Redirects are not followed.</strong> You see the 302 and <code>res.location()</code> as they are</li>
+<li><strong>Every <code>server.client()</code> is a separate browser.</strong> For two users, make two clients</li>
+<li>Cookies are carried even with <code>cookie.secure = true</code></li>
+<li>For <code>PUT</code>, <code>DELETE</code> and the rest: <code>client.send(&quot;DELETE&quot;, &quot;/posts/1&quot;)</code>,
+<code>client.send(&quot;PUT&quot;, &quot;/posts/1&quot;, &quot;application/json&quot;, &quot;{...}&quot;)</code></li>
+<li>For <code>Authorization</code> and the like: <code>client.header(&quot;Authorization&quot;, &quot;Bearer ...&quot;)</code>
+(sent with every request from then on)</li>
+</ul>
+<div class="callout callout-note"><p class="callout-title">Note</p>
+<p><strong>Only one can be up at a time.</strong> If the previous one is still open,
+<code>TestServer.start</code> throws and attaches the place that started it as the cause, so a
+forgotten <code>close()</code> does not turn into a puzzling failure somewhere else.
+It also refuses to start when the environment is <code>production</code>.</p>
 </div>
-<h2 id="hitting-the-router-without-http">Hitting the router without HTTP<a class="anchor" href="#hitting-the-router-without-http">#</a></h2>
-<p>You can call <code>Dispatcher</code> directly, without starting a server. It is faster, and
-in exchange you check nothing on the Helidon side (streamed sends, compression).</p>
-<pre class="code"><code class="lang-java"><span class="h-k">private</span> Fakes.FakeResponseSink dispatch (JimbleApp app, String method, String rawPath) {
+<h2 id="forms-and-csrf">Forms and CSRF<a class="anchor" href="#forms-and-csrf">#</a></h2>
+<pre class="code"><code class="lang-java">TestClient client = server.client();     <span class="h-c">// 呼ぶたびに別のブラウザ（Cookie を共有しない）</span>
 
-	Dispatcher dispatcher = <span class="h-k">new</span> Dispatcher(app);
-	Fakes.FakeRequestSource source = <span class="h-k">new</span> Fakes.FakeRequestSource(method, rawPath);
-	Fakes.FakeResponseSink sink = <span class="h-k">new</span> Fakes.FakeResponseSink();
+client.csrfFrom(<span class="h-s">"/requests/new"</span>);        <span class="h-c">// 画面を開き、hidden の csrf_token を読む</span>
 
-	<span class="h-k">try</span> (WebContext context = <span class="h-k">new</span> WebContext(source, sink)) {
-		dispatcher.dispatch(context);
-		<span class="h-k">return</span> sink;
-	}</code></pre>
+TestResponse res = client.postForm(<span class="h-s">"/requests"</span>, <span class="h-s">"kind"</span>, <span class="h-s">"travel"</span>, <span class="h-s">"items[0][name]"</span>, <span class="h-s">"新幹線"</span>);
+
+assertEquals(<span class="h-n">201</span>, res.status(), res::toString);
+assertEquals(<span class="h-s">"travel"</span>, res.json().getString(<span class="h-s">"kind"</span>));</code></pre>
+<p><strong>The token is never added on its own.</strong> Until you call <code>csrfFrom</code>, a POST to an
+application with CSRF protection is a 403. Adding it automatically would hide a page
+that forgot its hidden field.
+It reads <code>&lt;input name=&quot;csrf_token&quot;&gt;</code> or <code>&lt;meta name=&quot;csrf-token&quot;&gt;</code> and sends the
+<code>X-CSRF-Token</code> header. If your application hands the token out as JSON, pass it with
+<code>client.csrfToken(value)</code>.</p>
+<h2 id="starting-logged-in">Starting logged in<a class="anchor" href="#starting-logged-in">#</a></h2>
+<pre class="code"><code class="lang-java">TestClient member = server.client().loginAs(Principal.of(<span class="h-n">1</span>, <span class="h-s">"申請 太郎"</span>, <span class="h-s">"member"</span>));
+
+assertEquals(<span class="h-s">"申請 太郎"</span>, member.get(<span class="h-s">"/me"</span>).body());
+assertEquals(<span class="h-n">403</span>, member.get(<span class="h-s">"/approvals"</span>).status());      <span class="h-c">// 役割が足りない</span>
+
+<span class="h-c">// ログインの種別（Auth.REALM）があるなら2つ目に渡す</span>
+TestClient operator = server.client().loginAs(Principal.of(<span class="h-n">9</span>, <span class="h-s">"運用"</span>, <span class="h-s">""</span>), <span class="h-s">"operator"</span>);
+
+assertEquals(<span class="h-n">200</span>, operator.get(<span class="h-s">"/admin"</span>).status());</code></pre>
+<p>This skips the login page and calls <code>Auth.login</code> on the test's side, which creates a
+real session. <strong>There is no &quot;test entrance&quot; in jimble itself.</strong> Roles, realms, logout
+and revocation all work as they do in production.</p>
+<ul>
+<li><strong>Neither the password nor the user's existence is checked.</strong> If the page needs a row,
+insert it first</li>
+<li>The user counts as having just typed the password, so <code>Auth.FULL_AUTH</code> routes pass</li>
+<li>With <code>session.store = none</code> it throws rather than leaving you silently logged out.
+Use <code>db</code> / <code>redis</code> / <code>cookie</code> in the test configuration</li>
+<li><strong>Do not use it to test the login itself.</strong> <code>postForm</code> to the login page instead</li>
+<li>It forgets the CSRF token, so call <code>csrfFrom</code> after <code>loginAs</code></li>
+</ul>
+<h2 id="checking-the-number-of-sql-statements-n1">Checking the number of SQL statements (N+1)<a class="anchor" href="#checking-the-number-of-sql-statements-n1">#</a></h2>
+<pre class="code"><code class="lang-java"><span class="h-a">@Test</span>
+<span class="h-a">@DisplayName</span>(<span class="h-s">"1ページの件数を増やしても SQL の本数は増えない（N+1 になっていない）"</span>)
+<span class="h-k">void</span> listDoesNotRunQueriesPerRow () {
+
+	<span class="h-c">// 一覧と総件数の2本</span>
+	TestResponse response = SqlCount.atMost(<span class="h-n">2</span>, () -&gt; client.get(<span class="h-s">"/requests?per=60"</span>));
+
+	assertEquals(SEEDED, response.json().getDataList(<span class="h-s">"items"</span>).size());
+
+}</code></pre>
+<p>Go over the limit and it fails with the statements that ran, most frequent first.</p>
+<pre class="code"><code class="lang-text">SQL が 21 本流れました（上限 2 本）
+  20 回: SELECT * FROM staff WHERE id = ?
+  1 回: SELECT * FROM request ORDER BY id DESC LIMIT 20
+</code></pre>
+<p>(That reads &quot;21 statements ran, the limit is 2&quot;, then &quot;20 times&quot; and &quot;once&quot;.)</p>
+<p><strong>Count with several rows in place.</strong> With a single row, an N+1 does not show.
+To compare counts, or to count one table only, <code>SqlCount.capture(() -&gt; ...)</code> returns the
+statements that ran.</p>
 <div class="callout callout-warn"><p class="callout-title">Careful</p>
-<p><code>Fakes</code> — <code>FakeRequestSource</code> / <code>FakeResponseSink</code> in the code above —
-<strong>lives inside jimble's own tests and is not published.</strong>
-To do the same from your application, implement <code>RequestSource</code> / <code>ResponseSink</code>
-yourself.
-That rarely pays for the effort, so <strong>start with &quot;Start it, hit it&quot; above.</strong></p>
+<ul>
+<li><strong>It counts the whole process.</strong> Statements from parallel tests or a scheduler are mixed in</li>
+<li>Statements jimble runs for DB sessions and revocation are included.
+<strong>The first use also includes creating jimble's own tables</strong>, so hit it once before counting</li>
+<li>Failed statements and <code>COMMIT</code> are not counted. A batch counts once per round trip</li>
+<li>Bound values never appear (you see <code>?</code>). <strong>Values written into the SQL string itself do</strong></li>
+<li>It borrows the tracing hook, so it throws while <code>Tracing.use(...)</code> is in effect.
+Call <code>Tracing.off()</code> in tests</li>
+</ul>
 </div>
 <h2 id="tests-that-use-the-db">Tests that use the DB<a class="anchor" href="#tests-that-use-the-db">#</a></h2>
 <h3 id="keep-them-separate">Keep them separate<a class="anchor" href="#keep-them-separate">#</a></h3>
@@ -370,20 +437,21 @@ db {
 
 	Conf.reload();
 
-	<span class="h-c">/*
-	 * &lt;b&gt;本番の入口と同じものを呼ぶ。&lt;/b&gt;
-	 * ここでテストだけの用意を書くと、入口が変わったときに&lt;b&gt;テストだけ通る&lt;/b&gt;。
-	 */</span>
+	<span class="h-c">// 本番の入口と同じものを呼ぶ（Migration.install と DBUtil.load が入っている）</span>
 	Bootstrap.load();
 
-	<span class="h-c">// ポート 0 で空いているところを使う。他のテストと衝突しない</span>
-	server = JimbleServer.start(<span class="h-k">new</span> BlogApp(), <span class="h-n">0</span>);
+	server = TestServer.start(<span class="h-k">new</span> FormsApp());
 
-	client = HttpClient.newBuilder()
-		.connectTimeout(Duration.ofSeconds(<span class="h-n">5</span>))
-		.cookieHandler(<span class="h-k">new</span> CookieManager())
-		.followRedirects(HttpClient.Redirect.NEVER)
-		.build();
+}
+
+<span class="h-a">@AfterAll</span>
+<span class="h-k">static</span> <span class="h-k">void</span> stopServer () {
+
+	<span class="h-k">if</span> (server != <span class="h-k">null</span>) {
+		server.close();
+	}
+
+	DBUtil.stop();
 
 }</code></pre>
 <p>The order is fixed.</p>
@@ -392,10 +460,24 @@ db {
 the configuration is read, so read it again</li>
 <li><code>Migration.install()</code> — create the tables</li>
 <li><code>DBUtil.load(...)</code> — connect</li>
-<li><code>JimbleServer.start(app, 0)</code></li>
+<li><code>TestServer.start(app)</code></li>
 </ol>
-<p>Cleanup is <code>DBUtil.stop()</code> in <code>@AfterAll</code>, and <code>TRUNCATE TABLE ...</code> before each
-test.</p>
+<p><strong>Close the server, then call <code>DBUtil.stop()</code>.</strong> <code>@AutoClose</code> runs after <code>@AfterAll</code>, so
+in DB tests put both in <code>@AfterAll</code>.</p>
+<h3 id="emptying-tables">Emptying tables<a class="anchor" href="#emptying-tables">#</a></h3>
+<pre class="code"><code class="lang-java"><span class="h-a">@BeforeEach</span>
+<span class="h-k">void</span> clean () {
+	TestDb.named(<span class="h-s">"app_test"</span>, AppDb.db()).truncate(<span class="h-s">"post_comment"</span>, <span class="h-s">"post"</span>);
+}
+</code></pre>
+<p><strong>The database name is required.</strong> It is compared with the name the connection itself
+reports, and one character of difference means an exception instead of deleted rows.
+It also refuses to run in <code>production</code> and <code>staging</code>. Sequences start over.</p>
+<ul>
+<li>PostgreSQL empties them in one statement, so foreign keys among the tables you pass are fine</li>
+<li>MySQL refuses to <code>TRUNCATE</code> a table referenced by a foreign key. <code>DELETE</code> from that one</li>
+<li>It never empties tables you did not pass (no <code>CASCADE</code>)</li>
+</ul>
 <div class="callout callout-trap"><p class="callout-title">Trap</p>
 <p><strong>There is no per-test automatic rollback.</strong>
 What you write stays written. Delete it in <code>@BeforeEach</code>.</p>
@@ -408,16 +490,41 @@ to track down.
 A Gradle shared service (<code>maxParallelUsages = 1</code>) serializes them for certain.</p>
 </div>
 <h2 id="swapping-in-configuration">Swapping in configuration<a class="anchor" href="#swapping-in-configuration">#</a></h2>
-<pre class="code"><code class="lang-java"><span class="h-c">// layer over the existing configuration (this is the usual one)</span>
-Conf.replace(ConfigFactory
-	.parseString(<span class="h-s">"upload.max_file_size = 10"</span>)
-	.withFallback(Conf.conf().config()));
-</code></pre>
-<div class="callout callout-trap"><p class="callout-title">Trap</p>
-<p><code>Conf.replace</code> is <strong>global, and there is no way back.</strong>
-A test that swaps configuration in has to call <code>Conf.reload()</code> in <code>@AfterEach</code>.
-Forget it and <strong>only the tests that run after it fail</strong> — and which ones those
-are changes with the execution order.</p>
+<pre class="code"><code class="lang-java"><span class="h-k">try</span> (TestConf _ = TestConf.with(<span class="h-s">"upload.max_file_size = 10"</span>)) {
+	assertEquals(<span class="h-n">10</span>, Conf.conf().getInt(<span class="h-s">"upload.max_file_size"</span>));
+}
+<span class="h-c">// 抜けたら戻っている（例外で抜けても）</span></code></pre>
+<p>It layers over the current configuration and puts it back on the way out. It nests.
+Closing in the wrong order, or calling <code>Conf.reload()</code> in between, throws at <code>close()</code>.</p>
+<div class="callout callout-warn"><p class="callout-title">Careful</p>
+<p><strong>It affects the whole process</strong>, parallel tests included.
+Settings that are <strong>read once at startup</strong> — the port, the connection pool, the session
+store — do not change once the server is up.</p>
+</div>
+<p><code>Conf.replace(config)</code> on its own has no way back. If you use it, call <code>Conf.reload()</code> in
+<code>@AfterEach</code>.</p>
+<h2 id="without-the-kit">Without the kit<a class="anchor" href="#without-the-kit">#</a></h2>
+<p><code>JimbleServer.start(app, 0)</code> (<strong>port 0 takes whatever is free</strong>) and the JDK's
+<code>HttpClient</code> work too. Use them to run two servers at once, send <code>multipart</code>, or connect
+a WebSocket.</p>
+<p>You can also call <code>Dispatcher</code> directly, without starting a server. It is faster, and
+in exchange you check nothing on the Helidon side (streamed sends, compression).</p>
+<pre class="code"><code class="lang-java"><span class="h-k">private</span> Fakes.FakeResponseSink dispatch (JimbleApp app, String method, String rawPath) {
+
+	Dispatcher dispatcher = <span class="h-k">new</span> Dispatcher(app);
+	Fakes.FakeRequestSource source = <span class="h-k">new</span> Fakes.FakeRequestSource(method, rawPath);
+	Fakes.FakeResponseSink sink = <span class="h-k">new</span> Fakes.FakeResponseSink();
+
+	<span class="h-k">try</span> (WebContext context = <span class="h-k">new</span> WebContext(source, sink)) {
+		dispatcher.dispatch(context);
+		<span class="h-k">return</span> sink;
+	}</code></pre>
+<div class="callout callout-warn"><p class="callout-title">Careful</p>
+<p><code>Fakes</code> — <code>FakeRequestSource</code> / <code>FakeResponseSink</code> in the code above —
+<strong>lives inside jimble's own tests and is not published</strong> (nor is it in <code>jimble-test</code>).
+To do the same from your application, implement <code>RequestSource</code> / <code>ResponseSink</code>
+yourself.
+That rarely pays for the effort, so <strong>start with &quot;Start it, hit it&quot; above.</strong></p>
 </div>
 <h2 id="running-jimbles-own-tests">Running jimble's own tests<a class="anchor" href="#running-jimbles-own-tests">#</a></h2>
 <pre class="code"><code class="lang-bash"><span class="h-k">./gradlew</span> build                 # the ones that need no DB
@@ -448,11 +555,6 @@ The samples used to read <code>JIMBLE_TEST_*</code> too, so setting these variab
 <b>the samples' migrations into <code>jimble_test</code></b>, mixing up the history and
 <b>failing jimble's own migration tests</b> — in a way that looks like a framework bug.</p>
 </div>
-<div class="callout callout-note"><p class="callout-title">Note</p>
-<p>The skeleton <code>jimble new</code> creates does not carry the test scaffolding yet
-(the JUnit dependency and <code>dbTest</code>).
-Add it by hand, as above.</p>
-</div>
 
 		</article>
 
@@ -470,12 +572,16 @@ Add it by hand, as above.</p>
 		<p class="section">On this page</p>
 		<ul>
 			<li class="level-2"><a href="#start-it-hit-it">Start it, hit it</a></li>
-			<li class="level-2"><a href="#hitting-the-router-without-http">Hitting the router without HTTP</a></li>
+			<li class="level-2"><a href="#forms-and-csrf">Forms and CSRF</a></li>
+			<li class="level-2"><a href="#starting-logged-in">Starting logged in</a></li>
+			<li class="level-2"><a href="#checking-the-number-of-sql-statements-n1">Checking the number of SQL statements (N+1)</a></li>
 			<li class="level-2"><a href="#tests-that-use-the-db">Tests that use the DB</a></li>
 			<li class="level-3"><a href="#keep-them-separate">Keep them separate</a></li>
 			<li class="level-3"><a href="#bringing-it-up">Bringing it up</a></li>
+			<li class="level-3"><a href="#emptying-tables">Emptying tables</a></li>
 			<li class="level-3"><a href="#do-not-run-them-in-parallel">Do not run them in parallel</a></li>
 			<li class="level-2"><a href="#swapping-in-configuration">Swapping in configuration</a></li>
+			<li class="level-2"><a href="#without-the-kit">Without the kit</a></li>
 			<li class="level-2"><a href="#running-jimbles-own-tests">Running jimble's own tests</a></li>
 		</ul>
 	</nav>

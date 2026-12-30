@@ -224,7 +224,7 @@
 	<main id="main">
 		<article>
 			<h1 id="版と互換性">版と互換性<a class="anchor" href="#版と互換性">#</a></h1>
-<h2 id="いまは-10-です">いまは 1.0 です<a class="anchor" href="#いまは-10-です">#</a></h2>
+<h2 id="10-以降の互換性方針">1.0 以降の互換性方針<a class="anchor" href="#10-以降の互換性方針">#</a></h2>
 <p><strong>公開 API を壊す前に、非推奨期間を1マイナー以上置きます。</strong>
 <a href="https://semver.org/lang/ja/">Semantic Versioning</a> のとおりに扱います。</p>
 <table>
@@ -287,7 +287,7 @@
 </tr>
 <tr>
 <td><strong>preview</strong></td>
-<td><strong>外部の仕様に追随するので、下の約束の対象外</strong>。いまは <code>io.jimble.mcp.*</code> だけです</td>
+<td><strong>下の約束の対象外</strong>。外部の仕様に追随するもの（<code>io.jimble.mcp.*</code>）と、形を決めている途中のもの（<code>io.jimble.test</code>）です</td>
 </tr>
 </tbody>
 </table>
@@ -327,6 +327,9 @@ jimble は<strong>対応する版を明記して1つだけ実装する</strong>�
 <p><code>io.jimble.mcp.*</code> を使っているなら、<strong>版を上げるときは
 <a href="https://github.com/hidemikimura/jimble/blob/main/CHANGELOG.md">CHANGELOG</a> を読んでください</strong>。
 壊れるときは、必ずそこに書きます。</p>
+<p><strong><code>io.jimble.test</code>（<a href="./testing">テストの部品</a>）も対象外です。</strong>
+こちらの理由は違い、<strong>使われ方を見て形を直している途中</strong>だからです。固まったら公開 API に移します。
+テストのコードにしか出てこないので、壊れても本番のコードは変わりません。変えたときは CHANGELOG に書きます。</p>
 <h2 id="シグネチャは同じなのに結果が変わるとき">シグネチャは同じなのに、結果が変わるとき<a class="anchor" href="#シグネチャは同じなのに結果が変わるとき">#</a></h2>
 <p><strong>ここがいちばん大事なところです。</strong></p>
 <p>jimble でこれまで実際に起きた壊れ方は、<strong>ほとんどがシグネチャを変えない変更</strong>でした——
@@ -392,7 +395,7 @@ javadoc に<b>代わりに何を使うか</b>を書きます</li>
 	<nav class="toc" aria-label="このページの中身">
 		<p class="section">このページ</p>
 		<ul>
-			<li class="level-2"><a href="#いまは-10-です">いまは 1.0 です</a></li>
+			<li class="level-2"><a href="#10-以降の互換性方針">1.0 以降の互換性方針</a></li>
 			<li class="level-2"><a href="#どこまでが公開-api-か">どこまでが公開 API か</a></li>
 			<li class="level-3"><a href="#preview約束の外に置いてあるもの">preview——約束の外に置いてあるもの</a></li>
 			<li class="level-2"><a href="#シグネチャは同じなのに結果が変わるとき">シグネチャは同じなのに、結果が変わるとき</a></li>

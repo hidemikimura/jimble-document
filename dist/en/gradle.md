@@ -13,9 +13,9 @@ There are three. **Add only the ones you need.**
 ```kotlin
 plugins {
 	application
-	id("io.jimble.jte") version "3.3.0"
-	id("io.jimble.run") version "3.3.0"
-	id("io.jimble.db")  version "3.3.0"
+	id("io.jimble.jte") version "3.4.0"
+	id("io.jimble.run") version "3.4.0"
+	id("io.jimble.db")  version "3.4.0"
 }
 ```
 
@@ -62,9 +62,9 @@ rootProject.name = "memo"
 // build.gradle.kts
 plugins {
 	application
-	id("io.jimble.jte") version "3.3.0"   // if you use src/main/jte
-	id("io.jimble.run") version "3.3.0"   // if you want hot reload
-	id("io.jimble.db")  version "3.3.0"   // if you use a database
+	id("io.jimble.jte") version "3.4.0"   // if you use src/main/jte
+	id("io.jimble.run") version "3.4.0"   // if you want hot reload
+	id("io.jimble.db")  version "3.4.0"   // if you use a database
 }
 
 repositories {
@@ -80,7 +80,7 @@ java {
 }
 
 dependencies {
-	implementation("io.jimble:jimble-web:3.3.0")
+	implementation("io.jimble:jimble-web:3.4.0")
 
 	testImplementation(platform("org.junit:junit-bom:5.11.4"))
 	testImplementation("org.junit.jupiter:junit-jupiter")
@@ -114,7 +114,7 @@ jimbleRun {
 >
 > ```
 > Dependency resolution is looking for a library compatible with JVM runtime version 21,
-> but 'io.jimble:jimble-web:3.3.0' is only compatible with JVM runtime version 25 or newer
+> but 'io.jimble:jimble-web:3.4.0' is only compatible with JVM runtime version 25 or newer
 > ```
 
 ## Which artifact to depend on
@@ -132,6 +132,7 @@ jimbleRun {
 | `io.jimble:jimble-mcp` | The MCP server | `jimble-web` |
 | `io.jimble:jimble-json` | JSON reading and writing alone (when you use nothing else from jimble) | nothing |
 | `io.jimble:jimble-converter` | Type conversion alone (between Maps, Beans, records, date-times; when you use nothing else from jimble) | nothing |
+| `io.jimble:jimble-test` | The test kit (server, client, logged-in sessions, SQL counting). **Put it in `testImplementation`** ([Testing](./testing)) | `jimble-web` |
 | `io.jimble:jimble-otel` | Sends traces to OpenTelemetry (**adds 0.9MB, but only if you add it**) | `jimble-core` |
 
 **You do not need a JDBC driver** — `jimble-db` carries MySQL / MariaDB and PostgreSQL.
@@ -331,6 +332,9 @@ application's AI keeps reading the old version's explanations. **Run it after yo
 - **Put your application's own rules in `AGENTS.md`, not in the skills.** An edited skill can no longer be brought up to date
 - Commit `.claude/skills/` and `.claude/jimble-skills.properties` afterwards
 - `AGENTS.md` / `CLAUDE.md` are **placed only if missing, never touched otherwise** (`CLAUDE.md` just says `@AGENTS.md`)
+- The Codex entry, `.agents/skills/jimble-guide/SKILL.md`, is also placed if missing. It points to the common `.claude/skills/` rather than duplicating their rules. Commit this entry too
+- If the application already has an `AGENTS.md`, add a link to `.claude/skills/jimble/SKILL.md` and the verification command `./gradlew test jimbleCheck`. Existing entry files are preserved even with `--overwrite`
+- The record stores the installed hash separately from the hash expected by the update. `jimbleCheck` reports retained, missing and retired skills as J502 even when the recorded version is current. Review the changes, move application rules to `AGENTS.md`, and use `--overwrite` if appropriate
 
 ### jimbleCheck
 
@@ -339,24 +343,41 @@ how to fix it is left out). Any `ERROR` fails the task; `WARN` alone does not.
 
 | Rule | Level | What it looks for |
 | --- | --- | --- |
-| J101 | ERROR | `context.request().getString(...)` and friends (`Request` is not a `Data`; go through `bodyAll()`) |
+| J101 | ERROR | `context.request().getString(...)` and friends (`Request` is not a `Data`; go through `bodyAll()`). Also found when the `Request` is held in a variable |
 | J102 | WARN | A `path(...)` block with `before` / `after` but no route at all (a filter only attaches to routes in its own block, so it guards nothing; the `path("/mcp", () -> before(...))` shape) |
+| J103 | WARN | Adding a cookie (`cookies().put` …) or a header (`setResponseHeader` …) inside `after(...)` (it runs after the response has been sent, so nothing arrives and the exception is only logged). Not reported when `isSent()` is checked |
 | J201 | WARN | `${ENV}` without `?` in configuration (fails at startup wherever the variable is not set) |
 | J202 | ERROR | The same key written again after its `${?ENV}` line (the environment variable never wins) |
 | J203 | WARN | `cookie.secure = false` in `application.conf` or a production file (production inherits it and cookies go over http; write it only in `application.local.conf`) |
 | J204 | WARN | `server.trust_proxy = true` with neither `server.trusted_proxies` nor `server.client_ip_header` (with two or more hops, everyone looks like the nearer proxy's IP) |
 | J205 | WARN | `server.tcp_no_delay = false` (responses written in pieces are delayed about 40 ms each from the second request on a connection; only for the special case that relies on Nagle) |
-| J301 | ERROR | `Migration.install()` after `DBUtil.load(...)` (migrations never run) |
+| J301 | ERROR | `Migration.install()` after `DBUtil.load(...)` (migrations never run). Judged by **the order of the calls**, following methods in the same file |
 | J302 | ERROR | `BatchRegistry.sync` is used but `BatchTables.install` is called nowhere |
-| J303 | ERROR | `BatchRegistry.sync` before `BatchRegistry.add` (every batch becomes `nothing`) |
+| J303 | ERROR | `BatchRegistry.sync` before `BatchRegistry.add` (every batch becomes `nothing`). Judged by call order, like J301 |
 | J304 | WARN | codegen is in use but MQ tables (`mq_scheduler` …) are missing from `codegen.exclude_tables` |
+| J305 | ERROR | `System.exit(result.isExecuted() ? 0 : 1)` (`isExecuted()` means "it ran", so a failed batch exits with 0). Also found through a variable, and as `if (result.isExecuted()) { System.exit(0); }`. Not reported when the same method looks at `completed` / `error` / `canceled` |
 | J401 | ERROR | An outer `before(Auth::guard)` with `Remember.restore` inside an `Auth.REALM` block (401 every time despite remember-me) |
-| J402 | WARN | `Remember.forgetAll(...)` with no `Auth.revoke` / `revokeOthers` in the same file (sessions on other devices stay logged in) |
-| J403 | WARN | `Lockout.waitSeconds` read first and `Lockout.fail` counted after, without `Lockout.attempt` (concurrent requests slip through) |
+| J402 | WARN | `Remember.forgetAll(...)` with no `Auth.revoke` / `revokeOthers` in the same flow of calls (sessions on other devices stay logged in) |
+| J403 | WARN | `Lockout.waitSeconds` read first and `Lockout.fail` counted after, without `Lockout.attempt` in the same flow of calls (concurrent requests slip through) |
+| J404 | WARN | Counting on the store directly with `RateLimits.store().consume(...)` (use `RateLimits.tryConsume(...)`). **`tryConsume` lets the request through when the store is down**, so where you must refuse in that case the direct call is right: add an `ignore` |
 | J501 | WARN | The skills are not from the jimble version you use (run `jimbleSkills`) |
-| J601 | WARN | An `error(...)` lambda returns `getMessage()` without comparing against 500 (DB errors and internal paths reach the client) |
-| J602 | WARN | A request value (`request().body…()` or a variable holding one) passed to `apply` / `setRow` / `valueRow` without listing the allowed columns |
-| J701 | WARN | An empty `catch` in a file that uses transactions (`db.begin()` / `db.transaction(...)` / `TransactionException`) (reports success when nothing was committed) |
+| J502 | WARN | A managed skill is missing, modified, awaiting an update, or retired but still present; review the individual file |
+| J601 | WARN | An `error(...)` lambda returns `getMessage()` without checking for a 5xx status (DB errors and internal paths reach the client). Only writing it to a log is fine |
+| J602 | WARN | A request value (`request().body…()`, or a variable holding or copying one) passed to the SQL builders' `apply` / `setRow` / `valueRow` without listing the allowed columns |
+| J701 | WARN | An empty `catch` that discards a SQL failure inside a transaction, or a `TransactionException` (reports success when nothing was committed). A `catch` that cannot receive a SQL failure, such as `IOException`, is not reported |
+| J702 | ERROR | `try (Tx tx = db.begin())` that writes but never calls `commit` / `checkpoint` / `rollback` (silently rolled back). Read-only blocks, writes to another DB, and blocks that hand `tx` to something else, are not reported |
+| J703 | WARN | `db.begin()` not held by try-with-resources (an early `return` or an exception leaves it open). Not reported when it is closed in `finally`, rolled back in `catch`, returned, passed on, or kept in a field |
+| J704 | WARN | Talking to the outside inside a transaction (the JDK's `HttpClient` and `URL`, OkHttp, Apache HttpClient, Jakarta Mail, `Mailer`). It cannot be rolled back, and locks are held while the other side is slow. Calls after the commit, and MQ `put()`, are not reported |
+| J705 | WARN | One SELECT per loop item (N+1). Reported **only when the loop variable flows into the SELECT's arguments** (exceptions below) |
+| J706 | WARN | Discarding a result that is pointless to discard: an `SQL.update(...)` that is never executed, `RateLimits.tryConsume`, `Lockout.attempt`, the validation `errors` |
+| J707 | WARN | A `Dsl.exists` / `Dsl.notExists` subquery with no link to the outer table (one matching row makes every outer row match). Conditions passed in variables, and aliased tables, are not reported |
+| J708 | WARN | Reading a row fetched with the builder by column name, as in `row.getString("title")` (results are nested by table name, so it is silently `null`). Reported only when a table in the query has that column |
+
+**What J705 does not report**: chunks read with `in(...)`, loops that advance with `offset` or paging, going through several databases,
+locking rows one by one with `forUpdate`, `selectCached`, work handed to another thread, `while`, updates in a loop,
+SQL text built from the loop variable (such as a table name), and loops that always exit after the SELECT.
+
+**J702, J704 and J705 skip test sources** (tests often roll back on purpose, or loop over a fixed handful of items).
 
 It also lists **1.x code that 2.0 removed, or whose type or meaning 2.0 changed** (all WARN; the rewrites are in [Moving to 2.0](./migrate-2)).
 
@@ -382,6 +403,125 @@ It also lists **1.x code that 2.0 removed, or whose type or meaning 2.0 changed*
 J8xx and J9xx are **always listed**. `--target=2.0` is still accepted so scripts from the 1.5 days keep working, but it does nothing.
 
 > [!NOTE]
-> Java is not parsed into a syntax tree; comments and strings are blanked out first. **Silence a false positive
-> with `// jimble-check:ignore J101` on that line or the one above** (`# jimble-check:ignore J201` in configuration).
+> **Silence a false positive with `// jimble-check:ignore J101` on that line or the one above**
+> (`# jimble-check:ignore J201` in configuration).
+
+#### How it reads Java, and what it could not verify
+
+From 3.4.0, J1xx, J3xx, J4xx, J6xx and J7xx look at the **syntax tree and types** (using the compiler that ships with the JDK; no new dependency).
+The check runs in a separate process on your app's toolchain JDK, so it reads Java 25 source even when Gradle itself runs on an older JDK.
+
+- **It works on code that does not compile.** It does not wait for your own module, for neighbouring modules or for codegen.
+  Types from a neighbouring module come from its compiled classes, or from its source when there are none
+- **Where a type is unknown, it goes by names alone**, and it always says so (even with zero findings).
+  That alone does not fail the task
+
+```
+[確かめられなかったこと] 1 件（型の分からない呼び出しは 2 / 310。コンパイルが通るようにするか、生成コードを作ってから流すと減る）
+    src/main/java/demo/PostController.java:41  型の分からない呼び出しが 2 件ある（名前だけで見た）
+```
+
+(What could not be verified: 1 item. 2 of 310 calls have an unknown type. The number drops once the code compiles or the generated code exists.)
+
+- Call order is followed **within one file** only. **J704 and J705 alone also follow other classes in the same module, up to two classes away**,
+  and report on the caller's line with the route, such as `Notice.order → Gateway.post → HttpClient.send`
+  (not through interfaces, into neighbouring modules, or into constructors)
+- J8xx and J9xx target 1.x code that does not compile, so they match the text and do not rely on types
+
+#### Adding your app's own rules
+
+From 3.4.0 you can declare your app's important conventions in `build.gradle.kts`. Unlike a note to an AI, breaking one fails the task.
+
+```kotlin
+jimbleCheck {
+	// SELECT, UPDATE and DELETE on tables that have tenant_id need a condition on tenant_id
+	requiredColumn("tenant") {
+		column = "tenant_id"
+		excludeTables("plan", "prefecture")   // table names, or generated classes with their package
+		excludePackages("demo.admin")         // includes the packages below it
+	}
+	// works for soft deletion too
+	requiredColumn("alive") {
+		column = "deleted_at"
+		level = "WARN"                        // the default is "ERROR"
+	}
+	// a method that must not be called directly
+	forbiddenCall("mail") {
+		method = "io.jimble.util.mail.Mailer#send"
+		message = "Use demo.mail.MailService.send (it keeps a record)"
+		excludeClasses("demo.mail.MailService")
+		excludePackages("demo.batch.mail")
+	}
+}
+```
+
+The name you give becomes the rule id: findings read `[app:tenant ERROR]`, and `// jimble-check:ignore app:tenant` suppresses one.
+Declarations are per module. **A column, table, class, method or package that does not exist is an error** (a misspelled rule would find nothing).
+The task also fails when the generated code does not exist yet, because the column cannot be checked.
+
+> [!WARNING]
+> **This alone does not guarantee tenant isolation.** It catches common omissions early.
+> It does not check that the value you compare with belongs to the right tenant, and there are things it does not look at (below).
+> Use it together with tests that prove one tenant cannot see another's data.
+
+**How `requiredColumn` decides** (when both `post` and `comment` have `tenant_id`)
+
+| Written as | Result |
+| --- | --- |
+| `Post.tenant_id.eq(t)` and `Comment.tenant_id.eq(t)` | passes |
+| `Post.tenant_id.eq(t)` and `Comment.tenant_id.eq(Post.tenant_id)` | passes (joined on the same column to a restricted table) |
+| only `Post.tenant_id.eq(t)`, joined with `Comment.post_id.eq(Post.id)` | reports `comment` |
+| only `Comment.tenant_id.eq(Post.tenant_id)` | reports both (no tenant has been chosen) |
+| a condition on the base table in the `on` of a `LEFT JOIN` | reports the base table (`on` does not remove its rows) |
+| `Post.tenant_id.eq(t).or(...)` | reported (not restricted). `Dsl.anyOf(a, b).and(Post.tenant_id.eq(t))` passes |
+
+Tables inside subqueries and `EXISTS` are checked one by one in the same way.
+A builder held in a variable is judged **at each place it runs, using the conditions added up to that point** (running it before adding the condition is reported).
+Any comparison with a value counts. For `deleted_at`, both `is_null()` and `is_not_null()` (a trash screen) pass; `tenant_id.not(x)` passes too.
+
+**What cannot be verified** is listed separately from violations and does not fail the task by itself.
+
+```
+[app:tenant 確かめられない] 1 件（条件を同じ文に直接書くと確かめられる。目で確かめたものは // jimble-check:ignore app:tenant で消せる）
+    src/main/java/demo/PostRepository.java:24  Post に tenant_id の条件があるか分からない（条件を変数やメソッドで組み立てていて、中が見えない）
+```
+
+(Cannot be verified: 1 item. The condition is built through a variable or a method whose contents are not visible.)
+
+- Variables assigned once and not modified, and methods in the same module that are only `return condition;`, are followed
+- Conditions added to a list, received as a parameter, passed as `where(Data)` or `apply(Data)`, added only inside a branch, methods that a subclass overrides, comparisons with another column other than `eq`, and methods that return a half-built builder cannot be verified
+- **Write the required condition directly in the statement and it passes, even with other conditions that are not visible.** That is the surest form
+
+**What it does not look at**
+
+- **SQL written as a string** (`db.selectList("SELECT ...")`, `new FreeSQL(...)`, columns of a `SQL.sub` named by a string)
+- `INSERT` (a `SELECT` given to an `INSERT` is checked)
+- Test sources (also for `forbiddenCall`)
+
+`forbiddenCall` covers every overload of the method and method references (`Mailer::send`).
+It does not look inside the class itself, nor at reflective calls.
+
+#### Machine-readable output (JSON)
+
+The same content is written to `build/reports/jimble/jimbleCheck.json` on every run, including runs that fail on an `ERROR`.
+
+```json
+{
+  "format": 1,
+  "project": ":app",
+  "jimble": "3.4.0",
+  "summary": { "error": 1, "warn": 0, "files": 42, "calls": 310, "unresolvedCalls": 2 },
+  "findings": [
+    { "rule": "J301", "level": "ERROR", "file": "src/main/java/demo/Boot.java", "line": 12, "message": "…", "fix": "…", "url": "https://jimble.io/ja/codegen.md" }
+  ],
+  "unverified": [
+    { "rule": "", "file": "src/main/java/demo/PostController.java", "line": 41, "calls": 2, "reason": "…" }
+  ],
+  "declarationErrors": []
+}
+```
+
+`file` is relative to the project. Entries not tied to a file or a line have `""` and `0`.
+`rule` in `unverified` is set (such as `app:tenant`) only for your app's own rules. `declarationErrors` lists mistakes in the declarations.
+`format` goes up when a field is removed or changes meaning (not when one is added).
 

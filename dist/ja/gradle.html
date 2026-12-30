@@ -253,9 +253,9 @@
 </table>
 <pre class="code"><code class="lang-kotlin"><span class="h-k">plugins</span> {
 	application
-	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.3.0"</span>
-	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.3.0"</span>
-	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.3.0"</span>
+	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.4.0"</span>
+	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.4.0"</span>
+	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.4.0"</span>
 }
 </code></pre>
 <p>**Plugin Portal にも Maven Central にも出していません。**jimble の置き場（<code>https://repo.jimble.io</code>）から取るので、
@@ -291,9 +291,9 @@ rootProject.name = <span class="h-s">"memo"</span>
 <pre class="code"><code class="lang-kotlin"><span class="h-c">// build.gradle.kts</span>
 <span class="h-k">plugins</span> {
 	application
-	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.3.0"</span>   <span class="h-c">// src/main/jte を使うなら</span>
-	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.3.0"</span>   <span class="h-c">// ホットリロードを使うなら</span>
-	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.3.0"</span>   <span class="h-c">// DB を使うなら</span>
+	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.4.0"</span>   <span class="h-c">// src/main/jte を使うなら</span>
+	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.4.0"</span>   <span class="h-c">// ホットリロードを使うなら</span>
+	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.4.0"</span>   <span class="h-c">// DB を使うなら</span>
 }
 
 repositories {
@@ -309,7 +309,7 @@ java {
 }
 
 <span class="h-k">dependencies</span> {
-	implementation(<span class="h-s">"io.jimble:jimble-web:3.3.0"</span>)
+	implementation(<span class="h-s">"io.jimble:jimble-web:3.4.0"</span>)
 
 	testImplementation(platform(<span class="h-s">"org.junit:junit-bom:5.11.4"</span>))
 	testImplementation(<span class="h-s">"org.junit.jupiter:junit-jupiter"</span>)
@@ -340,7 +340,7 @@ jimbleRun {
 <div class="callout callout-trap"><p class="callout-title">落とし穴</p>
 <p>**ツールチェーンの指定は要ります。**書かないと、依存の解決の時点で止まります。</p>
 <pre class="code"><code class="lang-text">Dependency resolution is looking for a library compatible with JVM runtime version 21,
-but 'io.jimble:jimble-web:3.3.0' is only compatible with JVM runtime version 25 or newer
+but 'io.jimble:jimble-web:3.4.0' is only compatible with JVM runtime version 25 or newer
 </code></pre>
 </div>
 <h2 id="どれを依存に足すか">どれを依存に足すか<a class="anchor" href="#どれを依存に足すか">#</a></h2>
@@ -393,6 +393,11 @@ but 'io.jimble:jimble-web:3.3.0' is only compatible with JVM runtime version 25 
 <td><code>io.jimble:jimble-converter</code></td>
 <td>型変換だけ（Map・Bean・record・日時のあいだ。jimble のほかを使わないとき）</td>
 <td>なし</td>
+</tr>
+<tr>
+<td><code>io.jimble:jimble-test</code></td>
+<td>テストの部品（起動・クライアント・ログイン済み・SQL の本数）。<strong><code>testImplementation</code> に書きます</strong>（<a href="./testing">テスト</a>）</td>
+<td><code>jimble-web</code></td>
 </tr>
 <tr>
 <td><code>io.jimble:jimble-otel</code></td>
@@ -667,6 +672,9 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
 <li>**アプリ固有の決まりは skill ではなく <code>AGENTS.md</code> に書きます。**skill を直すと、次の版に揃えられなくなります</li>
 <li>揃えたら <code>.claude/skills/</code> と <code>.claude/jimble-skills.properties</code> をコミットしてください</li>
 <li><code>AGENTS.md</code> / <code>CLAUDE.md</code> は<strong>無ければ置き、あれば触りません</strong>（<code>CLAUDE.md</code> は <code>@AGENTS.md</code> と書いて読み込むだけ）</li>
+<li>Codex の入口 <code>.agents/skills/jimble-guide/SKILL.md</code> も、無ければ置きます。共通の <code>.claude/skills/</code> を案内するだけなので、規則の写しは増えません。これもコミットしてください</li>
+<li>既存の <code>AGENTS.md</code> があるアプリは、<code>.claude/skills/jimble/SKILL.md</code> への案内と <code>./gradlew test jimbleCheck</code> の手順を追記してください。入口ファイルは <code>--overwrite</code> でも上書きしません</li>
+<li>控えには、配置した内容と更新先で期待する内容のハッシュを別々に持ちます。更新を保留した skill は、全体の版が揃っても <code>jimbleCheck</code> の J502 で継続して知らせます。差分を確認してアプリの決まりを <code>AGENTS.md</code> へ移し、必要なら <code>--overwrite</code> で揃えます</li>
 </ul>
 <h3 id="jimblecheck">jimbleCheck<a class="anchor" href="#jimblecheck">#</a></h3>
 <p><strong>動かしても黙って間違えるもの</strong>だけを見ます（起動時に落ちて直し方を言うものは見ません）。
@@ -687,12 +695,17 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
 <tr>
 <td>J101</td>
 <td>ERROR</td>
-<td><code>context.request().getString(...)</code> など（<code>Request</code> は <code>Data</code> ではない。<code>bodyAll()</code> を通す）</td>
+<td><code>context.request().getString(...)</code> など（<code>Request</code> は <code>Data</code> ではない。<code>bodyAll()</code> を通す）。<code>Request</code> を変数に入れたものも見る</td>
 </tr>
 <tr>
 <td>J102</td>
 <td>WARN</td>
 <td><code>path(...)</code> のブロックに <code>before</code> / <code>after</code> があるのに、ルートが1つも無い（フィルタは書いたブロックのルートにしか付かず、何にも効かない。<code>path(&quot;/mcp&quot;, () -&gt; before(...))</code> の形）</td>
+</tr>
+<tr>
+<td>J103</td>
+<td>WARN</td>
+<td><code>after(...)</code> の中で Cookie（<code>cookies().put</code> など）やヘッダ（<code>setResponseHeader</code> など）を足している（応答を送ったあとに走るので届かず、例外はログに出るだけ）。<code>isSent()</code> を見ているものは出さない</td>
 </tr>
 <tr>
 <td>J201</td>
@@ -722,7 +735,7 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
 <tr>
 <td>J301</td>
 <td>ERROR</td>
-<td><code>Migration.install()</code> が <code>DBUtil.load(...)</code> のあと（マイグレーションが流れない）</td>
+<td><code>Migration.install()</code> が <code>DBUtil.load(...)</code> のあと（マイグレーションが流れない）。<strong>呼ばれる順</strong>で見る（同じファイルのメソッドの中も追う）</td>
 </tr>
 <tr>
 <td>J302</td>
@@ -732,12 +745,17 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
 <tr>
 <td>J303</td>
 <td>ERROR</td>
-<td><code>BatchRegistry.sync</code> が <code>BatchRegistry.add</code> より前（全部のバッチが <code>nothing</code> になる）</td>
+<td><code>BatchRegistry.sync</code> が <code>BatchRegistry.add</code> より前（全部のバッチが <code>nothing</code> になる）。J301 と同じく、呼ばれる順で見る</td>
 </tr>
 <tr>
 <td>J304</td>
 <td>WARN</td>
 <td>codegen を使っているのに、MQ の表（<code>mq_scheduler</code> など）を <code>codegen.exclude_tables</code> に書いていない</td>
+</tr>
+<tr>
+<td>J305</td>
+<td>ERROR</td>
+<td><code>System.exit(result.isExecuted() ? 0 : 1)</code>（<code>isExecuted()</code> は「走ったか」。失敗しても 0 で終わる）。変数越し・<code>if (result.isExecuted()) { System.exit(0); }</code> も見る。同じメソッドで <code>completed</code> / <code>error</code> / <code>canceled</code> のどれかを見ていれば出さない</td>
 </tr>
 <tr>
 <td>J401</td>
@@ -747,12 +765,17 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
 <tr>
 <td>J402</td>
 <td>WARN</td>
-<td><code>Remember.forgetAll(...)</code> があって、同じファイルに <code>Auth.revoke</code> / <code>revokeOthers</code> が無い（ほかの端末のセッションが残る）</td>
+<td><code>Remember.forgetAll(...)</code> があって、同じ流れの中で <code>Auth.revoke</code> / <code>revokeOthers</code> を呼んでいない（ほかの端末のセッションが残る）</td>
 </tr>
 <tr>
 <td>J403</td>
 <td>WARN</td>
-<td><code>Lockout.waitSeconds</code> で読んでから <code>Lockout.fail</code> で数え、<code>Lockout.attempt</code> を使っていない（同時に送られると素通りする）</td>
+<td><code>Lockout.waitSeconds</code> で読んでから <code>Lockout.fail</code> で数え、同じ流れの中で <code>Lockout.attempt</code> を使っていない（同時に送られると素通りする）</td>
+</tr>
+<tr>
+<td>J404</td>
+<td>WARN</td>
+<td><code>RateLimits.store().consume(...)</code> で置き場を直に数えている（<code>RateLimits.tryConsume(...)</code> にする）。<strong><code>tryConsume</code> は置き場が落ちたとき通す</strong>ので、落ちたら断りたい所はそのままが正しく、<code>ignore</code> を書く</td>
 </tr>
 <tr>
 <td>J501</td>
@@ -760,22 +783,66 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
 <td>skill が使っている jimble の版のものではない（<code>jimbleSkills</code> で揃える）</td>
 </tr>
 <tr>
+<td>J502</td>
+<td>WARN</td>
+<td>管理対象の skill が欠落・編集済み・更新保留、または廃止された旧 skill が残っている（ファイルごとに確認する）</td>
+</tr>
+<tr>
 <td>J601</td>
 <td>WARN</td>
-<td><code>error(...)</code> のラムダが <code>getMessage()</code> を返していて、500 と比べていない（DB の誤りや内部のパスが相手に届く）</td>
+<td><code>error(...)</code> のラムダが <code>getMessage()</code> を返していて、500 番台かどうかを比べていない（DB の誤りや内部のパスが相手に届く）。ログに書くだけなら出さない</td>
 </tr>
 <tr>
 <td>J602</td>
 <td>WARN</td>
-<td>リクエストの値（<code>request().body〜()</code> か、それを入れた変数）を、許す列を並べずに <code>apply</code> / <code>setRow</code> / <code>valueRow</code> へ渡している</td>
+<td>リクエストの値（<code>request().body〜()</code> か、それを入れた・詰め替えた変数）を、許す列を並べずに SQL ビルダーの <code>apply</code> / <code>setRow</code> / <code>valueRow</code> へ渡している</td>
 </tr>
 <tr>
 <td>J701</td>
 <td>WARN</td>
-<td>トランザクション（<code>db.begin()</code> / <code>db.transaction(...)</code> / <code>TransactionException</code>）を使うファイルの空の <code>catch</code>（確定していないのに成功を返す）</td>
+<td>トランザクションの中の SQL の失敗か、<code>TransactionException</code> を捨てる空の <code>catch</code>（確定していないのに成功を返す）。<code>IOException</code> など、SQL の失敗を受けない <code>catch</code> は出さない</td>
+</tr>
+<tr>
+<td>J702</td>
+<td>ERROR</td>
+<td><code>try (Tx tx = db.begin())</code> の中で書いているのに、<code>commit</code> / <code>checkpoint</code> / <code>rollback</code> がどこにも無い（黙って巻き戻る）。読むだけのもの・別の DB への書き込み・<code>tx</code> をほかへ渡しているものは出さない</td>
+</tr>
+<tr>
+<td>J703</td>
+<td>WARN</td>
+<td><code>db.begin()</code> を try-with-resources で受けていない（途中の <code>return</code> や例外で閉じないまま残る）。<code>finally</code> で閉じるもの・<code>catch</code> で巻き戻すもの・返すもの・ほかへ渡すもの・フィールドに持つものは出さない</td>
+</tr>
+<tr>
+<td>J704</td>
+<td>WARN</td>
+<td>トランザクションの中の外部通信（JDK の <code>HttpClient</code>・<code>URL</code>、OkHttp、Apache HttpClient、Jakarta Mail、<code>Mailer</code>）。巻き戻せず、相手が遅いあいだロックを握る。確定したあとのものと、MQ の <code>put()</code> は出さない</td>
+</tr>
+<tr>
+<td>J705</td>
+<td>WARN</td>
+<td>ループの1件ごとの SELECT（N+1）。<strong>ループの変数が SELECT の引数に流れているときだけ</strong>出す（出さないものは下）</td>
+</tr>
+<tr>
+<td>J706</td>
+<td>WARN</td>
+<td>捨てると意味が無い結果を捨てている：実行していない <code>SQL.update(...)</code> など、<code>RateLimits.tryConsume</code>・<code>Lockout.attempt</code>・検査の <code>errors</code></td>
+</tr>
+<tr>
+<td>J707</td>
+<td>WARN</td>
+<td><code>Dsl.exists</code> / <code>Dsl.notExists</code> の副問い合わせに、外の表との結びつきが無い（1件でもあれば外の行が全部当たる）。条件を変数で渡しているもの・別名を付けた表は出さない</td>
+</tr>
+<tr>
+<td>J708</td>
+<td>WARN</td>
+<td>ビルダーで引いた行を <code>row.getString(&quot;title&quot;)</code> のように列の名前の文字で読んでいる（結果は表の名前で入れ子なので、黙って <code>null</code>）。その列が引いている表にあるときだけ出す</td>
 </tr>
 </tbody>
 </table>
+<p><strong>J705 が出さないもの</strong>：<code>in(...)</code> でまとめて読む分割、<code>offset</code> やページングで進むもの、DB を順に回すもの、
+<code>forUpdate</code> で1件ずつロックするもの、<code>selectCached</code>、別のスレッドへ渡した仕事、<code>while</code>、ループの中の更新、
+表の名前などを SQL の文に埋めるもの、引いたら必ずループを抜けるもの。</p>
+<p><strong>J702・J704・J705 はテストのソースを見ません</strong>（わざと巻き戻す後始末や、決まった数件を回すことが多いため）。</p>
 <p><strong>1.x の書き方で、2.0 で消えたもの・型や意味が変わったもの</strong>も出します（どれも WARN。書き換え先は <a href="./migrate-2">2.0 への移行</a>）。</p>
 <table>
 <thead>
@@ -853,9 +920,133 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
 </table>
 <p>J8xx と J9xx は<strong>いつも出します</strong>。<code>--target=2.0</code> は 1.5 のころのスクリプトがそのまま動くように受け付けますが、何もしません。</p>
 <div class="callout callout-note"><p class="callout-title">補足</p>
-<p>Java は構文木にせず、コメントと文字列を除いてから読んでいます。<strong>誤検知は、その行か前の行に
-<code>// jimble-check:ignore J101</code> と書けば出なくなります</strong>（設定ファイルは <code># jimble-check:ignore J201</code>）。</p>
+<p><strong>誤検知は、その行か前の行に <code>// jimble-check:ignore J101</code> と書けば出なくなります</strong>
+（設定ファイルは <code># jimble-check:ignore J201</code>）。</p>
 </div>
+<h4 id="読み方と確かめられなかったこと">読み方と、確かめられなかったこと<a class="anchor" href="#読み方と確かめられなかったこと">#</a></h4>
+<p>3.4.0 から、J1xx・J3xx・J4xx・J6xx・J7xx は Java を<strong>構文木と型</strong>で見ます（JDK 付属のコンパイラを使い、依存は増やしません）。
+アプリの toolchain の JDK で別プロセスを立てるので、Gradle を動かす JDK が古くても Java 25 のソースを読めます。</p>
+<ul>
+<li>**コンパイルが通らなくても動きます。**自分や隣のモジュールのコンパイルも、codegen も待ちません。
+隣のモジュールの型は、コンパイル済みのものか、無ければソースから取ります</li>
+<li>**型が分からない所は、名前だけで見ます。**分からなかったことは必ず出します（指摘が 0 件のときも）。
+これだけではタスクは落ちません</li>
+</ul>
+<pre class="code"><code class="lang-text">[確かめられなかったこと] 1 件（型の分からない呼び出しは 2 / 310。コンパイルが通るようにするか、生成コードを作ってから流すと減る）
+    src/main/java/demo/PostController.java:41  型の分からない呼び出しが 2 件ある（名前だけで見た）
+</code></pre>
+<ul>
+<li>順番や流れを追うのは<strong>同じファイルの中</strong>だけです。<strong>J704 と J705 だけは、同じモジュールの別のクラスも2段まで追い</strong>、
+呼び出し元の行に <code>Notice.order → Gateway.post → HttpClient.send</code> のような経路をつけて出します
+（インターフェースの先・隣のモジュールの中・コンストラクタの中は追いません）</li>
+<li>J8xx・J9xx は、コンパイルが通らない 1.x のコードが相手なので、型に頼らず文字の形で見ます</li>
+</ul>
+<h4 id="アプリの決まりを足す">アプリの決まりを足す<a class="anchor" href="#アプリの決まりを足す">#</a></h4>
+<p>3.4.0 から、アプリごとの大事な決まりを <code>build.gradle.kts</code> に宣言できます。AI への注意書きと違い、守らなければ落ちます。</p>
+<pre class="code"><code class="lang-kotlin">jimbleCheck {
+	<span class="h-c">// tenant_id を持つ表の SELECT・UPDATE・DELETE には、tenant_id の条件が要る</span>
+	requiredColumn(<span class="h-s">"tenant"</span>) {
+		column = <span class="h-s">"tenant_id"</span>
+		excludeTables(<span class="h-s">"plan"</span>, <span class="h-s">"prefecture"</span>)   <span class="h-c">// 表の名前か、生成コードのクラス（パッケージつき）</span>
+		excludePackages(<span class="h-s">"demo.admin"</span>)         <span class="h-c">// 下のパッケージも含む</span>
+	}
+	<span class="h-c">// 論理削除にも使える</span>
+	requiredColumn(<span class="h-s">"alive"</span>) {
+		column = <span class="h-s">"deleted_at"</span>
+		level = <span class="h-s">"WARN"</span>                        <span class="h-c">// 既定は "ERROR"</span>
+	}
+	<span class="h-c">// 直接呼ばない決まりのメソッド</span>
+	forbiddenCall(<span class="h-s">"mail"</span>) {
+		method = <span class="h-s">"io.jimble.util.mail.Mailer#send"</span>
+		message = <span class="h-s">"demo.mail.MailService.send を使う（送信の記録が残る）"</span>
+		excludeClasses(<span class="h-s">"demo.mail.MailService"</span>)
+		excludePackages(<span class="h-s">"demo.batch.mail"</span>)
+	}
+}
+</code></pre>
+<p>付けた名前が番号になります。<code>[app:tenant ERROR]</code> と出て、抑止は <code>// jimble-check:ignore app:tenant</code> です。
+宣言はモジュールごとです。<strong>無い列・表・クラス・メソッド・パッケージを書くと、エラーで落ちます</strong>（綴りを間違えた規則は何も見つけないため）。
+生成コードがまだ無いときも、列を確かめられないので落ちます。</p>
+<blockquote>
+<p>[!WARNING]
+**これだけでテナントの分離は保証されません。**よくある書き忘れを早く見つけるためのものです。
+比べている値が正しいテナントのものかは見ません。下の「見ないもの」もあります。
+テナントをまたいで見えないことのテストと合わせて使ってください。</p>
+</blockquote>
+<p><strong><code>requiredColumn</code> の判断</strong>（<code>post</code> と <code>comment</code> の両方が <code>tenant_id</code> を持つとき）</p>
+<table>
+<thead>
+<tr>
+<th>書き方</th>
+<th>判断</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Post.tenant_id.eq(t)</code> と <code>Comment.tenant_id.eq(t)</code></td>
+<td>通る</td>
+</tr>
+<tr>
+<td><code>Post.tenant_id.eq(t)</code> と <code>Comment.tenant_id.eq(Post.tenant_id)</code></td>
+<td>通る（条件のある表と、同じ列で結んでいる）</td>
+</tr>
+<tr>
+<td><code>Post.tenant_id.eq(t)</code> だけで、<code>Comment.post_id.eq(Post.id)</code> で結合</td>
+<td><code>comment</code> を指摘</td>
+</tr>
+<tr>
+<td><code>Comment.tenant_id.eq(Post.tenant_id)</code> だけ</td>
+<td>両方を指摘（どのテナントか決まっていない）</td>
+</tr>
+<tr>
+<td><code>LEFT JOIN</code> の <code>on</code> に、元の表の条件</td>
+<td>元の表を指摘（<code>on</code> では元の表の行は減らない）</td>
+</tr>
+<tr>
+<td><code>Post.tenant_id.eq(t).or(...)</code></td>
+<td>指摘（絞れていない）。<code>Dsl.anyOf(a, b).and(Post.tenant_id.eq(t))</code> は通る</td>
+</tr>
+</tbody>
+</table>
+<p>副問い合わせと <code>EXISTS</code> の中の表も、同じように1つずつ見ます。
+変数に入れたビルダーは、<strong>実行した所ごとに、そこまでに付いた条件</strong>で判断します（条件を足す前に実行していれば指摘）。
+値との比較なら種類は問いません。<code>deleted_at</code> は <code>is_null()</code> でも <code>is_not_null()</code>（ごみ箱の画面）でも通り、<code>tenant_id.not(x)</code> も通ります。</p>
+<p><strong>確かめられないもの</strong>は、違反と分けて出します。これだけでは落ちません。</p>
+<pre class="code"><code class="lang-text">[app:tenant 確かめられない] 1 件（条件を同じ文に直接書くと確かめられる。目で確かめたものは // jimble-check:ignore app:tenant で消せる）
+    src/main/java/demo/PostRepository.java:24  Post に tenant_id の条件があるか分からない（条件を変数やメソッドで組み立てていて、中が見えない）
+</code></pre>
+<ul>
+<li>1度だけ値を入れて書き換えていない変数と、同じモジュールの <code>return 条件;</code> だけのメソッドは、中まで追います</li>
+<li>リストに足していく条件・引数で受けた条件・<code>where(Data)</code>・<code>apply(Data)</code>・分岐の中だけの条件・子のクラスが上書きしているメソッド・<code>eq</code> のほかで列と比べた条件・組み立て途中のビルダーを返すメソッドは、確かめられません</li>
+<li>**必須の列の条件を同じ文に直接書けば、ほかに見えない条件があっても通ります。**そう書くのがいちばん確実です</li>
+</ul>
+<p><strong>見ないもの</strong></p>
+<ul>
+<li><strong>文字列で書いた SQL</strong>（<code>db.selectList(&quot;SELECT ...&quot;)</code>・<code>new FreeSQL(...)</code>・<code>SQL.sub</code> の外から文字で指した列）</li>
+<li><code>INSERT</code>（<code>INSERT</code> に渡す <code>SELECT</code> は見る）</li>
+<li>テストのソース（<code>forbiddenCall</code> も）</li>
+</ul>
+<p><code>forbiddenCall</code> は、引数の違う同じ名前のメソッドと、メソッド参照（<code>Mailer::send</code>）も見ます。
+そのクラス自身の中と、リフレクションでの呼び出しは見ません。</p>
+<h4 id="機械で読むjson">機械で読む（JSON）<a class="anchor" href="#機械で読むjson">#</a></h4>
+<p>同じ内容を <code>build/reports/jimble/jimbleCheck.json</code> に毎回書きます（<code>ERROR</code> で落ちるときも）。</p>
+<pre class="code"><code class="lang-json">{
+  <span class="h-s">"format"</span>: <span class="h-n">1</span>,
+  <span class="h-s">"project"</span>: <span class="h-s">":app"</span>,
+  <span class="h-s">"jimble"</span>: <span class="h-s">"3.4.0"</span>,
+  <span class="h-s">"summary"</span>: { <span class="h-s">"error"</span>: <span class="h-n">1</span>, <span class="h-s">"warn"</span>: <span class="h-n">0</span>, <span class="h-s">"files"</span>: <span class="h-n">42</span>, <span class="h-s">"calls"</span>: <span class="h-n">310</span>, <span class="h-s">"unresolvedCalls"</span>: <span class="h-n">2</span> },
+  <span class="h-s">"findings"</span>: [
+    { <span class="h-s">"rule"</span>: <span class="h-s">"J301"</span>, <span class="h-s">"level"</span>: <span class="h-s">"ERROR"</span>, <span class="h-s">"file"</span>: <span class="h-s">"src/main/java/demo/Boot.java"</span>, <span class="h-s">"line"</span>: <span class="h-n">12</span>, <span class="h-s">"message"</span>: <span class="h-s">"…"</span>, <span class="h-s">"fix"</span>: <span class="h-s">"…"</span>, <span class="h-s">"url"</span>: <span class="h-s">"https://jimble.io/ja/codegen.md"</span> }
+  ],
+  <span class="h-s">"unverified"</span>: [
+    { <span class="h-s">"rule"</span>: <span class="h-s">""</span>, <span class="h-s">"file"</span>: <span class="h-s">"src/main/java/demo/PostController.java"</span>, <span class="h-s">"line"</span>: <span class="h-n">41</span>, <span class="h-s">"calls"</span>: <span class="h-n">2</span>, <span class="h-s">"reason"</span>: <span class="h-s">"…"</span> }
+  ],
+  <span class="h-s">"declarationErrors"</span>: []
+}
+</code></pre>
+<p><code>file</code> はプロジェクトからの相対パスです。ファイルや行に依らないものは <code>&quot;&quot;</code> と <code>0</code> になります。
+<code>unverified</code> の <code>rule</code> は、アプリの規則で確かめられなかったときだけ <code>app:tenant</code> のように入ります。<code>declarationErrors</code> は宣言の間違いです。
+<code>format</code> は、項目を消すか意味を変えるときに上げます（足すだけなら上げません）。</p>
 
 		</article>
 

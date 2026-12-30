@@ -539,6 +539,7 @@ mail {
 
 sql {
 	select_alias = <span class="h-k">false</span>   <span class="h-c"># SELECT 句の列に AS `表__列` を付けるか。3.0.0 から既定は付けない（true で 2.x と同じ SQL）</span>
+	value_check  = <span class="h-s">"error"</span> <span class="h-c"># 列の型と合わない値の扱い（3.4.0）。error は例外、warn はログだけ（上げた直後の逃げ道。4.0 でなくなる）</span>
 }
 
 sql_cache {

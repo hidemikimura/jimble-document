@@ -224,7 +224,7 @@
 	<main id="main">
 		<article>
 			<h1 id="versions-and-compatibility">Versions and compatibility<a class="anchor" href="#versions-and-compatibility">#</a></h1>
-<h2 id="we-are-on-10">We are on 1.0<a class="anchor" href="#we-are-on-10">#</a></h2>
+<h2 id="compatibility-policy-since-10">Compatibility policy since 1.0<a class="anchor" href="#compatibility-policy-since-10">#</a></h2>
 <p><strong>Breaking a public API is preceded by a deprecation period of at least one minor.</strong>
 jimble follows <a href="https://semver.org/">Semantic Versioning</a> at its word.</p>
 <table>
@@ -288,7 +288,7 @@ Before 1.0 we read through all 103 public packages and 4,514 signatures and deal
 </tr>
 <tr>
 <td><strong>Preview</strong></td>
-<td><strong>Tracks an outside specification, so the promise below does not cover it.</strong> Right now that is only <code>io.jimble.mcp.*</code></td>
+<td><strong>The promise below does not cover it.</strong> Either it tracks an outside specification (<code>io.jimble.mcp.*</code>), or we are still settling its shape (<code>io.jimble.test</code>)</td>
 </tr>
 </tbody>
 </table>
@@ -329,6 +329,10 @@ revision string, with no warning.</p>
 <p>If you use <code>io.jimble.mcp.*</code>, <strong>read the
 <a href="https://github.com/hidemikimura/jimble/blob/main/CHANGELOG.md">CHANGELOG</a> before
 upgrading</strong>. Breaks are always written there.</p>
+<p><strong><code>io.jimble.test</code> (<a href="./testing">the test kit</a>) is outside the promise too</strong>, for a
+different reason: <strong>we are still settling its shape</strong> by watching how it is used. Once
+it settles it moves into the public API. It only ever appears in test code, so a break
+never touches production code. Changes are written in the CHANGELOG.</p>
 <h2 id="when-the-signature-is-the-same-but-the-result-changes">When the signature is the same but the result changes<a class="anchor" href="#when-the-signature-is-the-same-but-the-result-changes">#</a></h2>
 <p><strong>This is the part that matters most.</strong></p>
 <p>Almost every way jimble has actually broken people so far <strong>left the signatures alone</strong> —
@@ -395,7 +399,7 @@ The dependency coordinates and a build file that works as it stands are on the
 	<nav class="toc" aria-label="On this page">
 		<p class="section">On this page</p>
 		<ul>
-			<li class="level-2"><a href="#we-are-on-10">We are on 1.0</a></li>
+			<li class="level-2"><a href="#compatibility-policy-since-10">Compatibility policy since 1.0</a></li>
 			<li class="level-2"><a href="#what-counts-as-public-api">What counts as public API</a></li>
 			<li class="level-3"><a href="#preview--deliberately-outside-the-promise">Preview — deliberately outside the promise</a></li>
 			<li class="level-2"><a href="#when-the-signature-is-the-same-but-the-result-changes">When the signature is the same but the result changes</a></li>
