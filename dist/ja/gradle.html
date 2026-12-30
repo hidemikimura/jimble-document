@@ -253,9 +253,9 @@
 </table>
 <pre class="code"><code class="lang-kotlin"><span class="h-k">plugins</span> {
 	application
-	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.4.0"</span>
-	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.4.0"</span>
-	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.4.0"</span>
+	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.5.0"</span>
+	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.5.0"</span>
+	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.5.0"</span>
 }
 </code></pre>
 <p>**Plugin Portal にも Maven Central にも出していません。**jimble の置き場（<code>https://repo.jimble.io</code>）から取るので、
@@ -291,9 +291,9 @@ rootProject.name = <span class="h-s">"memo"</span>
 <pre class="code"><code class="lang-kotlin"><span class="h-c">// build.gradle.kts</span>
 <span class="h-k">plugins</span> {
 	application
-	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.4.0"</span>   <span class="h-c">// src/main/jte を使うなら</span>
-	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.4.0"</span>   <span class="h-c">// ホットリロードを使うなら</span>
-	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.4.0"</span>   <span class="h-c">// DB を使うなら</span>
+	id(<span class="h-s">"io.jimble.jte"</span>) version <span class="h-s">"3.5.0"</span>   <span class="h-c">// src/main/jte を使うなら</span>
+	id(<span class="h-s">"io.jimble.run"</span>) version <span class="h-s">"3.5.0"</span>   <span class="h-c">// ホットリロードを使うなら</span>
+	id(<span class="h-s">"io.jimble.db"</span>)  version <span class="h-s">"3.5.0"</span>   <span class="h-c">// DB を使うなら</span>
 }
 
 repositories {
@@ -309,7 +309,7 @@ java {
 }
 
 <span class="h-k">dependencies</span> {
-	implementation(<span class="h-s">"io.jimble:jimble-web:3.4.0"</span>)
+	implementation(<span class="h-s">"io.jimble:jimble-web:3.5.0"</span>)
 
 	testImplementation(platform(<span class="h-s">"org.junit:junit-bom:5.11.4"</span>))
 	testImplementation(<span class="h-s">"org.junit.jupiter:junit-jupiter"</span>)
@@ -340,7 +340,7 @@ jimbleRun {
 <div class="callout callout-trap"><p class="callout-title">落とし穴</p>
 <p>**ツールチェーンの指定は要ります。**書かないと、依存の解決の時点で止まります。</p>
 <pre class="code"><code class="lang-text">Dependency resolution is looking for a library compatible with JVM runtime version 21,
-but 'io.jimble:jimble-web:3.4.0' is only compatible with JVM runtime version 25 or newer
+but 'io.jimble:jimble-web:3.5.0' is only compatible with JVM runtime version 25 or newer
 </code></pre>
 </div>
 <h2 id="どれを依存に足すか">どれを依存に足すか<a class="anchor" href="#どれを依存に足すか">#</a></h2>
@@ -949,6 +949,7 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
 		column = <span class="h-s">"tenant_id"</span>
 		excludeTables(<span class="h-s">"plan"</span>, <span class="h-s">"prefecture"</span>)   <span class="h-c">// 表の名前か、生成コードのクラス（パッケージつき）</span>
 		excludePackages(<span class="h-s">"demo.admin"</span>)         <span class="h-c">// 下のパッケージも含む</span>
+		undecidedLevel = <span class="h-s">"ERROR"</span>              <span class="h-c">// 確かめられないものも落とす（3.5.0 から。既定は "WARN"）</span>
 	}
 	<span class="h-c">// 論理削除にも使える</span>
 	requiredColumn(<span class="h-s">"alive"</span>) {
@@ -1006,20 +1007,39 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
 <td><code>Post.tenant_id.eq(t).or(...)</code></td>
 <td>指摘（絞れていない）。<code>Dsl.anyOf(a, b).and(Post.tenant_id.eq(t))</code> は通る</td>
 </tr>
+<tr>
+<td><code>Post.tenant_id.eq(context.tenantId())</code>・<code>Post.tenant_id.eq(row.getLong(Post.tenant_id))</code></td>
+<td>通る（値の式の形は問わない）</td>
+</tr>
+<tr>
+<td><code>Post.id.eq(row.getLong(Post.id))</code> だけ</td>
+<td>指摘（<code>Post.id.eq(id)</code> と同じ）</td>
+</tr>
+<tr>
+<td><code>Post.id.in(SQL.select(...).from(...).where(...))</code> だけ</td>
+<td>指摘（副問い合わせの中の条件は、外の表を絞らない）</td>
+</tr>
 </tbody>
 </table>
 <p>副問い合わせと <code>EXISTS</code> の中の表も、同じように1つずつ見ます。
 変数に入れたビルダーは、<strong>実行した所ごとに、そこまでに付いた条件</strong>で判断します（条件を足す前に実行していれば指摘）。
 値との比較なら種類は問いません。<code>deleted_at</code> は <code>is_null()</code> でも <code>is_not_null()</code>（ごみ箱の画面）でも通り、<code>tenant_id.not(x)</code> も通ります。</p>
-<p><strong>確かめられないもの</strong>は、違反と分けて出します。これだけでは落ちません。</p>
+<p><strong>確かめられないもの</strong>は、違反と分けて出します。<code>undecidedLevel</code> を書かなければ、これだけでは落ちません。</p>
 <pre class="code"><code class="lang-text">[app:tenant 確かめられない] 1 件（条件を同じ文に直接書くと確かめられる。目で確かめたものは // jimble-check:ignore app:tenant で消せる）
     src/main/java/demo/PostRepository.java:24  Post に tenant_id の条件があるか分からない（条件を変数やメソッドで組み立てていて、中が見えない）
 </code></pre>
 <ul>
 <li>1度だけ値を入れて書き換えていない変数と、同じモジュールの <code>return 条件;</code> だけのメソッドは、中まで追います</li>
-<li>リストに足していく条件・引数で受けた条件・<code>where(Data)</code>・<code>apply(Data)</code>・分岐の中だけの条件・子のクラスが上書きしているメソッド・<code>eq</code> のほかで列と比べた条件・組み立て途中のビルダーを返すメソッドは、確かめられません</li>
+<li>比べる<strong>値</strong>は、変数でもメソッドの戻り値でも計算でもかまいません。列が分かれば、その列の条件として判断します（3.5.0 から。3.4.0 では <code>eq(row.getLong(Post.id))</code> のように値の式の中に列があると、確かめられないと出していました）</li>
+<li>条件そのものを返すメソッド（<code>return 条件;</code> だけのものを除く）・リストに足していく条件・引数で受けた条件・<code>where(Data)</code>・<code>apply(Data)</code>・分岐の中だけの条件・子のクラスが上書きしているメソッド・<code>eq</code> のほかで列と比べた条件・列を含む式と比べた条件（<code>eq(Dsl.lower(Post.title))</code>）・左辺が <code>Dsl</code> の式で列と比べた条件（<code>Dsl.lower(Post.title).eq(Post.body)</code>。値と比べていれば通ります）・外の表の列と結んだ副問い合わせとの比較・組み立て途中のビルダーを返すメソッドは、確かめられません</li>
 <li>**必須の列の条件を同じ文に直接書けば、ほかに見えない条件があっても通ります。**そう書くのがいちばん確実です</li>
 </ul>
+<p>ビルダーをほかのメソッドへ渡している文などは、条件を忘れていても違反とは言い切れません。
+<strong>見落としたくない列には <code>undecidedLevel = &quot;ERROR&quot;</code> を書いてください</strong>（3.5.0 から）。1 件でもあれば落ち、どの文かを省かずに出します。</p>
+<pre class="code"><code class="lang-text">[app:tenant 確かめられない ERROR] src/main/java/demo/PostRepository.java:24  Post に tenant_id の条件があるか分からない（ビルダーをほかで組み立てているか、ほかへ渡している）
+    直し方: 同じ文の where に、Post.tenant_id の比較を直接書く。目で確かめたものは、その行か前の行に // jimble-check:ignore app:tenant と書く
+</code></pre>
+<p><code>ignore</code> を書いた文は数えません。<code>&quot;WARN&quot;</code>（既定）なら出すだけです。違反の重さの <code>level</code> とは別に決まります。</p>
 <p><strong>見ないもの</strong></p>
 <ul>
 <li><strong>文字列で書いた SQL</strong>（<code>db.selectList(&quot;SELECT ...&quot;)</code>・<code>new FreeSQL(...)</code>・<code>SQL.sub</code> の外から文字で指した列）</li>
@@ -1046,6 +1066,7 @@ SQL も設定もリソース側にあるので、これで足ります。</p>
 </code></pre>
 <p><code>file</code> はプロジェクトからの相対パスです。ファイルや行に依らないものは <code>&quot;&quot;</code> と <code>0</code> になります。
 <code>unverified</code> の <code>rule</code> は、アプリの規則で確かめられなかったときだけ <code>app:tenant</code> のように入ります。<code>declarationErrors</code> は宣言の間違いです。
+<code>undecidedLevel = &quot;ERROR&quot;</code> で落とすものには、<code>&quot;level&quot;: &quot;ERROR&quot;</code> と <code>&quot;fix&quot;</code> が付きます。違反ではないので、<code>findings</code> にも <code>summary.error</code> にも入りません。
 <code>format</code> は、項目を消すか意味を変えるときに上げます（足すだけなら上げません）。</p>
 
 		</article>
